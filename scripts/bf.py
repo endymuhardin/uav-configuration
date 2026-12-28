@@ -181,6 +181,74 @@ def cmd_apply(args: argparse.Namespace) -> None:
         print(f"{len(lines)} commands accepted; discarded, FC is rebooting without saving")
 
 
+MSP_OSD_CHAR_WRITE = 87
+FONT_CHARS = 256
+FONT_CHAR_LINES = 64   # lines per character in a .mcm file
+FONT_CHAR_BYTES = 54   # bytes the MAX7456 stores per character
+
+
+def read_mcm(path: Path) -> list[bytes]:
+    lines = path.read_text().split()
+    if not lines or lines[0] != "MAX7456":
+        raise BfError(f"{path}: not a MAX7456 .mcm font file")
+    body = lines[1:]
+    if len(body) != FONT_CHARS * FONT_CHAR_LINES:
+        raise BfError(f"{path}: expected {FONT_CHARS * FONT_CHAR_LINES} data lines, found {len(body)}")
+    chars = []
+    for c in range(FONT_CHARS):
+        rows = body[c * FONT_CHAR_LINES: c * FONT_CHAR_LINES + FONT_CHAR_BYTES]
+        for r in rows:
+            if len(r) != 8 or set(r) - {"0", "1"}:
+                raise BfError(f"{path}: character {c}: bad line {r!r}")
+        chars.append(bytes(int(r, 2) for r in rows))
+    return chars
+
+
+def msp_request(ser: serial.Serial, command: int, payload: bytes, timeout_s: float) -> bytes:
+    """MSP v1 request/response. Raises on error reply, bad checksum or timeout."""
+    body = bytes([len(payload), command]) + payload
+    crc = 0
+    for b in body:
+        crc ^= b
+    ser.reset_input_buffer()
+    ser.write(b"$M<" + body + bytes([crc]))
+    buf = bytearray()
+    deadline = time.monotonic() + timeout_s
+    while True:
+        buf += ser.read(64)
+        start = buf.find(b"$M")
+        if start >= 0 and len(buf) >= start + 5:
+            size = buf[start + 3]
+            if len(buf) >= start + 6 + size:
+                frame = buf[start:start + 6 + size]
+                crc = 0
+                for b in frame[3:-1]:
+                    crc ^= b
+                if crc != frame[-1]:
+                    raise BfError(f"MSP {command}: checksum mismatch in reply")
+                if frame[2:3] == b"!":
+                    raise BfError(f"MSP {command}: FC answered with an error")
+                if frame[2:3] != b">" or frame[4] != command:
+                    raise BfError(f"MSP {command}: unexpected reply {bytes(frame)!r}")
+                return bytes(frame[5:-1])
+        if time.monotonic() > deadline:
+            raise BfError(f"MSP {command}: no reply within {timeout_s}s")
+
+
+def cmd_font(args: argparse.Namespace) -> None:
+    chars = read_mcm(Path(args.file))
+    try:
+        ser = serial.Serial(args.port, VCP_BAUD, timeout=0.05, write_timeout=2)
+    except serial.SerialException as e:
+        raise BfError(f"cannot open {args.port}: {e}") from e
+    for addr, data in enumerate(chars):
+        msp_request(ser, MSP_OSD_CHAR_WRITE, bytes([addr]) + data, args.timeout)
+        if addr % 32 == 31:
+            print(f"  {addr + 1}/{FONT_CHARS} characters written")
+    ser.close()
+    print(f"font {args.file} written to the OSD chip; power-cycle or reboot the FC to redraw")
+
+
 def cmd_reboot(args: argparse.Namespace) -> None:
     cli = BfCli(args.port, args.timeout)
     cli.send_rebooting({"fc": "exit", "bootloader": "bl", "msc": "msc"}[args.target])
@@ -213,6 +281,10 @@ def main() -> None:
     g.add_argument("--save", action="store_true", help="save and reboot when every command succeeded")
     g.add_argument("--discard", action="store_true", help="syntax check only: reboot without saving")
     p.set_defaults(fn=cmd_apply)
+
+    p = with_port("font", "upload a .mcm font to the analog OSD chip (MAX7456)")
+    p.add_argument("--file", required=True, help=".mcm font file, e.g. betaflight/osd-fonts/default.mcm")
+    p.set_defaults(fn=cmd_font)
 
     p = with_port("reboot", "reboot the FC")
     p.add_argument("--target", required=True, choices=["fc", "bootloader", "msc"],

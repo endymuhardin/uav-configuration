@@ -23,6 +23,9 @@ uv run scripts/bf.py backup --port /dev/cu.usbmodemXXXX --timeout 10 --out betaf
 uv run scripts/bf.py apply --port /dev/cu.usbmodemXXXX --timeout 10 --file changes.txt --discard
 uv run scripts/bf.py apply --port /dev/cu.usbmodemXXXX --timeout 10 --file changes.txt --save
 
+# upload an OSD font to the analog OSD chip (fonts are in betaflight/osd-fonts)
+uv run scripts/bf.py font --port /dev/cu.usbmodemXXXX --timeout 5 --file betaflight/osd-fonts/default.mcm
+
 # fc | bootloader (DFU) | msc (USB mass storage)
 uv run scripts/bf.py reboot --port /dev/cu.usbmodemXXXX --timeout 10 --target fc
 ```
@@ -33,7 +36,7 @@ saved and the exit code is 1. A `save` line inside the file is not sent as-is; s
 
 Crafts: `sector-30` (Papatong, MATEKF405CTR), `firefly-nano-v2`, `flylens75`, `meteor75pro` (CRAZYBEEF4SX1280).
 
-Not covered: motor direction / ESC settings, blackbox download, OSD font upload.
+Not covered: motor direction / ESC settings, blackbox download.
 
 ## Betaflight firmware: `bf_fw.py`
 
@@ -93,6 +96,6 @@ Not covered: firmware flashing, calibration (accel, compass, radio), motor test,
 
 ## Test status
 
-- `bf.py` (all commands) and `bf_fw.py` (all commands): run against a real FC, Sector 30,
+- `bf.py` (all commands, including `font`) and `bf_fw.py` (all commands): run against a real FC, Sector 30,
   Betaflight 4.5.2 -> 2026.12.2 on 2026-12-28.
 - `ap.py`: simulated MAVLink vehicle only.
