@@ -1,0 +1,23 @@
+{
+  "key": "14a9b2a20573037d46cd731036bbe670",
+  "target": "MATEKF405CTR",
+  "release": "2026.12.2",
+  "options": [
+    "USE_SERIALRX_CRSF",
+    "USE_GPS",
+    "USE_LED_STRIP",
+    "USE_OSD_SD",
+    "USE_OSD_HD",
+    "USE_VTX",
+    "USE_DSHOT"
+  ],
+  "client": {
+    "version": "cli"
+  },
+  "status": {
+    "status": "success",
+    "hash": "sha256_d9f2fd3b5fae5a59e82afd816041b6ea5a32fe328eb793ddb8fa5693d1071b53",
+    "commitHash": "f2dcc029b",
+    "commitDate": "2026-12-10T19:56:35Z"
+  }
+}
