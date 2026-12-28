@@ -70,8 +70,8 @@ set osd_altitude_pos = 2209
 set osd_gps_lon_pos = 2241
 set osd_gps_lat_pos = 2273
 # top centre
-set osd_home_dir_pos = 2090
-set osd_craft_name_pos = 2091
+set osd_home_dir_pos = 2092
+set osd_craft_name_pos = 2093
 # top right
 set osd_tim_2_pos = 2102
 set osd_flymode_pos = 2134
@@ -80,7 +80,7 @@ set osd_flip_arrow_pos = 2166
 set osd_warnings_pos = 2313
 set osd_disarmed_pos = 2346
 # bottom left
-set osd_gps_sats_pos = 2400
+set osd_gps_sats_pos = 2401
 set osd_link_quality_pos = 2433
 set osd_rssi_dbm_pos = 2465
 set osd_link_tx_power_pos = 2497
