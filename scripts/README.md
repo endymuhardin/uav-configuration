@@ -42,10 +42,10 @@ Requests a build from build.betaflight.com and flashes it over USB DFU. Needs `d
 
 ```sh
 uv run scripts/bf_fw.py releases --target MATEKF405CTR
-uv run scripts/bf_fw.py options --release 4.5.5
+uv run scripts/bf_fw.py options --release 2026.12.2
 
 # writes betaflight_<release>_<target>_<key>.hex plus a .json with the build request
-uv run scripts/bf_fw.py build --target MATEKF405CTR --release 4.5.5 \
+uv run scripts/bf_fw.py build --target MATEKF405CTR --release 2026.12.2 \
     --option USE_SERIALRX_CRSF --option USE_GPS --option USE_LED_STRIP \
     --option USE_OSD_SD --option USE_OSD_HD --option USE_VTX --option USE_DSHOT \
     --out betaflight/sector-30/firmware --timeout 600
@@ -55,8 +55,9 @@ uv run scripts/bf.py backup --port /dev/cu.usbmodemXXXX --timeout 10 --out betaf
 uv run scripts/bf.py reboot --port /dev/cu.usbmodemXXXX --timeout 10 --target bootloader
 uv run scripts/bf_fw.py flash --hex betaflight/sector-30/firmware/<file>.hex --timeout 30 --erase
 
-# --erase wipes the configuration; restore it from the backup
-uv run scripts/bf.py apply --port /dev/cu.usbmodemXXXX --timeout 10 --file <backup>-diff.txt --save
+# --erase wipes the configuration; apply the craft's config file on the defaults
+uv run scripts/bf.py apply --port /dev/cu.usbmodemXXXX --timeout 10 \
+    --file betaflight/sector-30/config-analog-2026.12.txt --save
 ```
 
 `flash` needs exactly one of `--erase` (full chip erase) or `--keep-config`. If the FC does not answer
@@ -92,7 +93,6 @@ Not covered: firmware flashing, calibration (accel, compass, radio), motor test,
 
 ## Test status
 
-- `bf.py ports`, `run`, `backup`: run against a real FC (Sector 30, Betaflight 4.5.2).
-- `bf.py apply`, `reboot`: simulated Betaflight CLI only.
-- `bf_fw.py releases`, `options`, `build`: run against the real build server. `flash`: not run yet.
+- `bf.py` (all commands) and `bf_fw.py` (all commands): run against a real FC, Sector 30,
+  Betaflight 4.5.2 -> 2026.12.2 on 2026-12-28.
 - `ap.py`: simulated MAVLink vehicle only.

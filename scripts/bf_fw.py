@@ -157,6 +157,24 @@ def dfu_present(exe: str) -> bool:
     return DFU_ID in out.lower()
 
 
+def run_dfu(cmd: list[str], log: Path) -> tuple[str, int | None]:
+    """Run dfu-util and return (output, exit code). After ':leave' the device reboots and dfu-util
+    can block forever on the vanished device; once the download-complete line is logged it gets
+    5 s to exit and is then terminated (exit code None)."""
+    with log.open("w") as fh:
+        proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT)
+        done_at = None
+        while proc.poll() is None:
+            time.sleep(0.5)
+            if done_at is None and "File downloaded successfully" in log.read_text(errors="replace"):
+                done_at = time.monotonic()
+            if done_at is not None and time.monotonic() - done_at > 5:
+                proc.terminate()
+                proc.wait()
+                return log.read_text(errors="replace"), None
+    return log.read_text(errors="replace"), proc.returncode
+
+
 def cmd_flash(args: argparse.Namespace) -> None:
     exe = dfu_util()
     segments = parse_hex(Path(args.hex).read_text())
@@ -183,13 +201,12 @@ def cmd_flash(args: argparse.Namespace) -> None:
             binfile.write_bytes(data)
             cmd = [exe, "-d", DFU_ID, "-a", "0", "-s", f"0x{addr:08x}{mods}", "-D", str(binfile)]
             print(" ".join(cmd))
-            proc = subprocess.run(cmd, capture_output=True, text=True)
-            out = proc.stdout + proc.stderr
+            out, code = run_dfu(cmd, Path(tmp) / f"seg{i}.log")
             tail = "\n".join(l for l in re.split(r"[\r\n]+", out) if l.strip())[-1500:]
             # With :leave the device resets before answering the final status request, so dfu-util
             # can exit non-zero after a complete download. The download-complete line is the criterion.
             if "File downloaded successfully" not in out:
-                raise FwError(f"dfu-util failed (exit {proc.returncode}) on segment 0x{addr:08x}:\n{tail}")
+                raise FwError(f"dfu-util failed (exit {code}) on segment 0x{addr:08x}:\n{tail}")
             print(f"  segment 0x{addr:08x} downloaded")
     print("flash complete; FC is rebooting" + (" with factory-default configuration" if args.erase else ""))
 

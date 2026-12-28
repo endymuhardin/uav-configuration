@@ -49,7 +49,7 @@ Betaflight: IRC Tramp on the UART wired to `IRC`, plus a VTX table. The manual n
 `SpeedyBee-TX ULTRA (CE).json` and `SpeedyBee-TX ULTRA (USA).json`; neither file is linked on the
 product page or the TX ULTRA download page, so they are not archived here.
 A CLI VTX table for this unit is published in Oscar Liang's review
-(<https://oscarliang.com/speedybee-tx1600-ultra-vtx/>) and is used in `../analog-conversion.txt`.
+(<https://oscarliang.com/speedybee-tx1600-ultra-vtx/>) and is used in `../config-analog-2026.12.txt`.
 The same review reports that the unit ships locked (25 mW only, some channels disabled) and that in
 his test the 200 mW setting output the 800 mW level and the 800 mW setting output Max.
 
