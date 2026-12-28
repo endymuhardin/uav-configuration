@@ -75,7 +75,9 @@ set osd_craft_name_pos = 2093
 # top right
 set osd_tim_2_pos = 2102
 set osd_flymode_pos = 2134
-set osd_flip_arrow_pos = 2166
+# band:channel:power
+set osd_vtx_channel_pos = 2166
+set osd_flip_arrow_pos = 2198
 # centre
 set osd_warnings_pos = 2313
 set osd_disarmed_pos = 2346
