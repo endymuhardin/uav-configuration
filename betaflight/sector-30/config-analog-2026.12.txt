@@ -13,6 +13,9 @@ set gps_uart = UART2
 # UART4 ELRS receiver (CRSF)
 set rx_uart = UART4
 
+# no LED strip installed; its pin B06 is the barometer's I2C clock
+feature -LED_STRIP
+
 # --- motors: props out ---
 set motor_pwm_protocol = DSHOT300
 set dshot_bidir = ON
