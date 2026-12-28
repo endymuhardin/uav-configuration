@@ -53,6 +53,9 @@ A CLI VTX table for this unit is published in Oscar Liang's review
 The same review reports that the unit ships locked (25 mW only, some channels disabled) and that in
 his test the 200 mW setting output the 800 mW level and the 800 mW setting output Max.
 
+Observed on this quad (2026-12-28, 3S at 10.6 V): ships locked, IRC Tramp set commands are ignored until
+unlocked (10 s button hold). A channel change trips a smoke stopper set to 1 A; 2 A holds.
+
 Files:
 
 - `SpeedyBee-TX-ULTRA-manual-EN.pdf`: official manual
