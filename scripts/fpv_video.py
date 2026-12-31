@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pillow>=10.0"]
 # ///
-"""Walksnail footage processing: burn the goggle .osd / .srt into a video with ffmpeg."""
+"""Walksnail footage processing: repair truncated recordings, burn .osd / .srt into a video."""
 
 import argparse
 import json
@@ -317,6 +317,78 @@ def cmd_osd(args) -> None:
     print(f"wrote  {out}: {result['frames']} frames, {result['duration']:.3f} s")
 
 
+def cmd_repair(args) -> None:
+    """Rebuild an MP4 whose recording was cut by power loss: mdat without size, no moov atom.
+
+    Walksnail writes H.264 as length-prefixed NAL units with SPS/PPS before every keyframe, so the
+    stream is recoverable without a reference file. Only complete NAL units are kept.
+    """
+    if shutil.which("ffmpeg") is None:
+        raise FpvError("ffmpeg not found in PATH")
+    video, out = Path(args.video), Path(args.out)
+    if not video.is_file():
+        raise FpvError(f"video not found: {video}")
+    if out.exists():
+        raise FpvError(f"output already exists: {out}")
+    if not out.parent.is_dir():
+        raise FpvError(f"output directory does not exist: {out.parent}")
+    size = video.stat().st_size
+    with video.open("rb") as f:
+        # Top-level atoms up to mdat.
+        off = 0
+        while True:
+            f.seek(off)
+            head = f.read(8)
+            if len(head) < 8:
+                raise FpvError(f"{video}: no mdat atom found")
+            atom_size, atom_type = struct.unpack(">I4s", head)
+            if atom_type == b"mdat":
+                break
+            if atom_size < 8:
+                raise FpvError(f"{video}: atom {atom_type!r} at {off} has size {atom_size}")
+            off += atom_size
+        if atom_size != 0:
+            raise FpvError(f"{video}: mdat has size {atom_size}, the file is not a truncated recording")
+        off += 8
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-n", "-f", "h264", "-framerate", str(args.fps),
+               "-i", "-", "-c", "copy",
+               # Exact frame times; the recording has no B-frames, so pts equals dts.
+               "-bsf:v", f"setts=pts=N/({args.fps}*TB):dts=N/({args.fps}*TB):duration=1/({args.fps}*TB)",
+               "-video_track_timescale", str(args.fps * 1000), str(out)]
+        ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+        frames = 0
+        seen_sps = False
+        try:
+            while off + 5 <= size:
+                f.seek(off)
+                head = f.read(5)
+                length = struct.unpack(">I", head[:4])[0]
+                nal_type = head[4] & 0x1F
+                if length == 0 or off + 4 + length > size or head[4] & 0x80 or nal_type not in (1, 5, 6, 7, 8, 9):
+                    break
+                if nal_type == 7:
+                    seen_sps = True
+                if not seen_sps:
+                    raise FpvError(f"{video}: NAL type {nal_type} at {off} before any SPS")
+                f.seek(off + 4)
+                ff.stdin.write(b"\x00\x00\x00\x01" + f.read(length))
+                if nal_type in (1, 5):
+                    frames += 1
+                off += 4 + length
+        finally:
+            ff.stdin.close()
+            code = ff.wait()
+    if code != 0:
+        raise FpvError(f"ffmpeg exited with {code}")
+    if frames == 0:
+        raise FpvError(f"{video}: no complete frames found")
+    result = probe_video(out)
+    if result["frames"] != frames:
+        raise FpvError(f"{out}: {result['frames']} frames, {frames} were recovered from the input")
+    print(f"wrote  {out}: {frames} frames, {result['duration']:.3f} s; "
+          f"{size - off} trailing bytes of an incomplete frame dropped")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -336,6 +408,12 @@ def main() -> None:
     o.add_argument("--work", required=True, help="existing directory for temporary overlay images")
     o.add_argument("--out", required=True, help="output video, must not exist")
     o.set_defaults(func=cmd_osd)
+
+    r = sub.add_parser("repair", help="rebuild a recording cut by power loss (no moov atom)")
+    r.add_argument("--video", required=True, help="truncated MP4")
+    r.add_argument("--fps", required=True, type=int, help="recording frame rate, as in an intact file of the same session")
+    r.add_argument("--out", required=True, help="output video, must not exist")
+    r.set_defaults(func=cmd_repair)
 
     args = p.parse_args()
     try:
