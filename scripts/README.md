@@ -103,6 +103,15 @@ Copy everything into one folder: goggle recordings (`AvatarG*.mp4/.osd/.srt`), V
 (`AvatarS*.mp4/.osd`) and blackbox logs (`LOG*.TXT`, `*.bbl`). Files of several quads can share the
 folder as long as their names do not collide; run `process` once per craft.
 
+Runbook, once per craft (settings and paths are at the top of the script):
+
+```sh
+scripts/process-footage.sh FlyLens75
+scripts/process-footage.sh FireflyNano2
+```
+
+It calls:
+
 ```sh
 uv run scripts/fpv_video.py process \
     --gyroflow /Applications/Gyroflow.app/Contents/MacOS/gyroflow \

@@ -1,0 +1,85 @@
+{
+ "version": 2,
+ "calibration_data": {
+  "asymmetrical": false,
+  "calib_dimension": {
+   "h": 1080,
+   "w": 1920
+  },
+  "calibrated_by": "Nohira Kosuke",
+  "calibrator_version": "1.5.4",
+  "camera_brand": "Walksnail",
+  "camera_model": "Avatar HD Mini 1s Lite",
+  "camera_setting": "",
+  "compatible_settings": [],
+  "crop": null,
+  "crop_factor": null,
+  "date": "2024-08-09",
+  "digital_lens": null,
+  "digital_lens_params": null,
+  "distortion_model": null,
+  "fisheye_params": {
+   "RMS_error": 0.5210366331910949,
+   "camera_matrix": [
+    [
+     794.6692911638156,
+     0.0,
+     974.8093708899064
+    ],
+    [
+     0.0,
+     795.0526496016363,
+     511.4581561182778
+    ],
+    [
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "distortion_coeffs": [
+    0.008064489207325052,
+    -0.058189813235494874,
+    0.032066357508787446,
+    -0.007640948146204431
+   ],
+   "radial_distortion_limit": null
+  },
+  "focal_length": null,
+  "fps": 60.016037,
+  "frame_readout_time": null,
+  "global_shutter": false,
+  "gyro_lpf": null,
+  "identifier": "",
+  "input_horizontal_stretch": 1.0,
+  "input_vertical_stretch": 1.0,
+  "interpolations": null,
+  "lens_model": "",
+  "name": "Walksnail_Avatar HD Mini 1s Lite___1080p_16by9_1920x1080-60.02fps",
+  "note": "",
+  "num_images": 15,
+  "official": false,
+  "orig_dimension": {
+   "h": 1080,
+   "w": 1920
+  },
+  "output_dimension": {
+   "h": 1080,
+   "w": 1920
+  },
+  "sync_settings": null
+ },
+ "synchronization": {
+  "do_autosync": true,
+  "initial_offset": 0,
+  "initial_offset_inv": false,
+  "search_size": 5,
+  "calc_initial_fast": false,
+  "max_sync_points": 5,
+  "every_nth_frame": 1,
+  "time_per_syncpoint": 1,
+  "of_method": 2,
+  "offset_method": 3,
+  "auto_sync_points": true
+ }
+}
