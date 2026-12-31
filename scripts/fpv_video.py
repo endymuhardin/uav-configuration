@@ -210,6 +210,13 @@ def cmd_osd(args) -> None:
         scale = info["duration"] / osd.duration_s
     else:
         scale = 1.0
+    osd_duration_s = osd.duration_s
+    blank_frames = sum(1 for _, glyphs in osd.frames if all(g in BLANK_GLYPHS for g in glyphs))
+    if args.osd_blank_frames == "skip":
+        # The VTX records the screen clear that precedes every redraw; the previous frame stays up instead.
+        osd.frames = [f for f in osd.frames if not all(g in BLANK_GLYPHS for g in f[1])]
+        if not osd.frames:
+            raise FpvError(f"{args.osd}: every OSD frame is blank")
 
     srt, srt_font, srt_fields = None, None, None
     if args.srt != "none":
@@ -228,8 +235,9 @@ def cmd_osd(args) -> None:
         raise FpvError("--srt-font / --srt-fields given with --srt none")
 
     print(f"video  {video.name}: {info['width']}x{info['height']}, {info['frames']} frames, {info['duration']:.3f} s")
-    print(f"osd    {Path(args.osd).name}: {osd.fc}, grid {osd.cols}x{osd.rows}, {len(osd.frames)} frames, "
-          f"{osd.duration_s:.3f} s, time scale {scale:.5f}, position {pos[0]},{pos[1]}")
+    print(f"osd    {Path(args.osd).name}: {osd.fc}, grid {osd.cols}x{osd.rows}, {len(osd.frames) + (blank_frames if args.osd_blank_frames == 'skip' else 0)} frames, "
+          f"{osd_duration_s:.3f} s, {blank_frames} blank ({args.osd_blank_frames}), "
+          f"time scale {scale:.5f}, position {pos[0]},{pos[1]}")
     if srt:
         print(f"srt    {Path(args.srt).name}: {len(srt)} entries, fields {','.join(srt_fields)}")
 
@@ -389,6 +397,98 @@ def cmd_repair(args) -> None:
           f"{size - off} trailing bytes of an incomplete frame dropped")
 
 
+GYROFLOW_CODECS = ("H.264/AVC", "H.265/HEVC", "ProRes", "AV1")
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+GF_OFFSET = re.compile(r"Setting offset at ([\d.]+): (-?[\d.]+) \(cost ([\d.]+)\)")
+GF_LOG = re.compile(r"Blackbox log #\d+: .*")
+GF_PROGRESS = re.compile(r"(Synchronization|Rendering) progress: .*?\(?([\d.]+)%")
+
+
+def cmd_stabilize(args) -> None:
+    """Stabilize with the Gyroflow CLI. The preset must carry the lens profile (calibration_data) and
+    synchronization settings with do_autosync = true; Gyroflow ignores -s when a lens profile is loaded
+    separately, so everything goes through the preset."""
+    gyroflow, video, gyro, preset, out = (Path(x) for x in (args.gyroflow, args.video, args.gyro, args.preset, args.out))
+    for label, path in (("gyroflow binary", gyroflow), ("video", video), ("gyro log", gyro), ("preset", preset)):
+        if not path.is_file():
+            raise FpvError(f"{label} not found: {path}")
+    if out.exists():
+        raise FpvError(f"output already exists: {out}")
+    if not out.parent.is_dir():
+        raise FpvError(f"output directory does not exist: {out.parent}")
+    try:
+        preset_data = json.loads(preset.read_text())
+    except json.JSONDecodeError as e:
+        raise FpvError(f"{preset}: not JSON: {e}") from e
+    if "calibration_data" not in preset_data:
+        raise FpvError(f"{preset}: no calibration_data (lens profile)")
+    if preset_data.get("synchronization", {}).get("do_autosync") is not True:
+        raise FpvError(f"{preset}: synchronization.do_autosync is not true, the gyro would not be synced to the video")
+
+    info = probe_video(video)
+    out_params = {"codec": args.codec, "bitrate": args.bitrate_mbps, "use_gpu": True, "audio": True,
+                  "output_folder": str(out.parent.resolve()), "output_filename": out.name}
+    cmd = [str(gyroflow), str(video.resolve()), "--preset", str(preset.resolve()), "-g", str(gyro.resolve()),
+           "--stdout-progress", "-p", json.dumps(out_params)]
+    offsets, tail, last_shown = [], [], None
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    for raw in proc.stdout:
+        for line in raw.split("\r"):
+            line = ANSI.sub("", line).strip()
+            if not line:
+                continue
+            m = GF_PROGRESS.search(line)
+            if m:
+                shown = (m.group(1), int(float(m.group(2)) // 10) * 10)
+                if shown != last_shown:
+                    print(f"{shown[0].lower()} {shown[1]}%", flush=True)
+                    last_shown = shown
+                continue
+            tail = (tail + [line])[-30:]
+            m = GF_OFFSET.search(line)
+            if m:
+                offsets.append(tuple(float(x) for x in m.groups()))
+                print(f"sync   at {offsets[-1][0] / 1000:8.3f} s: offset {offsets[-1][1]:9.3f} ms, cost {offsets[-1][2]:.1f}")
+            elif GF_LOG.search(line):
+                print("gyro   " + GF_LOG.search(line).group(0))
+            elif "[WARN]" in line or ("[ERROR]" in line and "bookmark" not in line):
+                print("gyroflow " + line.split("] ", 1)[-1])
+    code = proc.wait()
+    if code != 0:
+        raise FpvError(f"gyroflow exited with {code}; last output:\n" + "\n".join(tail))
+    if not out.is_file():
+        raise FpvError(f"gyroflow exited with 0 but did not write {out}; last output:\n" + "\n".join(tail))
+    if len(offsets) < args.min_sync_points:
+        raise FpvError(f"{len(offsets)} sync points found, --min-sync-points is {args.min_sync_points}; "
+                       f"{out} is not reliably stabilized")
+    result = probe_video(out)
+    if result["frames"] != info["frames"]:
+        raise FpvError(f"{out}: {result['frames']} frames, input has {info['frames']}")
+    print(f"wrote  {out}: {result['frames']} frames, {result['duration']:.3f} s, {len(offsets)} sync points")
+
+
+def cmd_repair_osd(args) -> None:
+    """Copy an .osd cut by power loss, without its incomplete last record."""
+    src, out = Path(args.osd), Path(args.out)
+    if not src.is_file():
+        raise FpvError(f"osd not found: {src}")
+    if out.exists():
+        raise FpvError(f"output already exists: {out}")
+    data = src.read_bytes()
+    if len(data) < OSD_HEADER_BYTES:
+        raise FpvError(f"{src}: {len(data)} bytes, shorter than the {OSD_HEADER_BYTES}-byte header")
+    cols, rows = struct.unpack_from("<HH", data, 36)
+    if cols == 0 or rows == 0:
+        raise FpvError(f"{src}: header grid size is {cols}x{rows}")
+    frame_bytes = 4 + cols * rows * 2
+    extra = (len(data) - OSD_HEADER_BYTES) % frame_bytes
+    if extra == 0:
+        raise FpvError(f"{src}: no incomplete record, the file is not truncated")
+    out.write_bytes(data[: len(data) - extra])
+    osd = read_osd(out)
+    print(f"wrote  {out}: {len(osd.frames)} frames, {osd.duration_s:.3f} s; {extra} trailing bytes dropped")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -400,6 +500,8 @@ def main() -> None:
     o.add_argument("--osd-position", required=True, help="'center' or X,Y pixel offset of the OSD grid")
     o.add_argument("--osd-timing", required=True, choices=("fit", "raw"),
                    help="fit: scale OSD timestamps to the video duration; raw: use them as recorded")
+    o.add_argument("--osd-blank-frames", required=True, choices=("keep", "skip"),
+                   help="skip: ignore completely blank OSD frames (VTX recordings contain the clear before each redraw)")
     o.add_argument("--srt", required=True, help=".srt file recorded by the goggle, or 'none'")
     o.add_argument("--srt-font", help="TTF/TTC font for the SRT text (with --srt FILE)")
     o.add_argument("--srt-fields", help=f"comma-separated, in display order: {','.join(SRT_FIELDS)} (with --srt FILE)")
@@ -414,6 +516,22 @@ def main() -> None:
     r.add_argument("--fps", required=True, type=int, help="recording frame rate, as in an intact file of the same session")
     r.add_argument("--out", required=True, help="output video, must not exist")
     r.set_defaults(func=cmd_repair)
+
+    ro = sub.add_parser("repair-osd", help="drop the incomplete last record of an .osd cut by power loss")
+    ro.add_argument("--osd", required=True)
+    ro.add_argument("--out", required=True, help="output .osd, must not exist")
+    ro.set_defaults(func=cmd_repair_osd)
+
+    g = sub.add_parser("stabilize", help="stabilize a video with the Gyroflow CLI and a blackbox log")
+    g.add_argument("--gyroflow", required=True, help="Gyroflow executable, e.g. /Applications/Gyroflow.app/Contents/MacOS/gyroflow")
+    g.add_argument("--video", required=True)
+    g.add_argument("--gyro", required=True, help="blackbox log")
+    g.add_argument("--preset", required=True, help=".gyroflow preset with calibration_data and synchronization.do_autosync")
+    g.add_argument("--codec", required=True, choices=GYROFLOW_CODECS)
+    g.add_argument("--bitrate-mbps", required=True, type=int)
+    g.add_argument("--min-sync-points", required=True, type=int, help="fail if autosync finds fewer sync points")
+    g.add_argument("--out", required=True, help="output video, must not exist")
+    g.set_defaults(func=cmd_stabilize)
 
     args = p.parse_args()
     try:
