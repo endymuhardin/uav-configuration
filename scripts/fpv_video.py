@@ -246,6 +246,11 @@ def cmd_osd(args) -> None:
     if srt:
         events += [(e.start_s, "srt", i) for i, e in enumerate(srt)]
     events.sort(key=lambda e: e[0])
+    if args.osd_timing == "raw":
+        # A recording cut by power loss is shorter than its OSD; what lies past the video is not drawn.
+        events = [e for e in events if e[0] < info["duration"]]
+        if not events:
+            raise FpvError(f"no OSD frame inside the {info['duration']:.3f} s of video")
 
     missing_glyphs = set()
 
@@ -309,7 +314,9 @@ def cmd_osd(args) -> None:
                "-filter_complex", "[1:v]format=rgba[o];[0:v][o]overlay=0:0:eof_action=repeat:format=auto[v]",
                "-map", "[v]", "-map", "0:a?", "-c:a", "copy",
                "-c:v", args.codec, "-b:v", f"{args.bitrate_mbps}M", "-pix_fmt", "yuv420p",
-               "-fps_mode", "passthrough"]
+               "-fps_mode", "passthrough",
+               # The overlay filter can emit one extra frame when the overlay stream outlasts the video.
+               "-frames:v", str(info["frames"])]
         if args.codec in ("hevc_videotoolbox", "libx265"):
             cmd += ["-tag:v", "hvc1"]  # required for QuickTime playback of HEVC in mp4
         cmd.append(str(out))
@@ -318,10 +325,14 @@ def cmd_osd(args) -> None:
             raise FpvError(f"ffmpeg exited with {r.returncode}")
 
     result = probe_video(out)
+    problem = None
     if result["frames"] != info["frames"]:
-        raise FpvError(f"{out}: {result['frames']} frames, input has {info['frames']}")
-    if abs(result["duration"] - info["duration"]) > DURATION_TOLERANCE_S:
-        raise FpvError(f"{out}: duration {result['duration']:.3f} s, input is {info['duration']:.3f} s")
+        problem = f"{result['frames']} frames, input has {info['frames']}"
+    elif abs(result["duration"] - info["duration"]) > DURATION_TOLERANCE_S:
+        problem = f"duration {result['duration']:.3f} s, input is {info['duration']:.3f} s"
+    if problem:
+        out.unlink()
+        raise FpvError(f"{out}: {problem}; output deleted")
     print(f"wrote  {out}: {result['frames']} frames, {result['duration']:.3f} s")
 
 
@@ -489,6 +500,201 @@ def cmd_repair_osd(args) -> None:
     print(f"wrote  {out}: {len(osd.frames)} frames, {osd.duration_s:.3f} s; {extra} trailing bytes dropped")
 
 
+def is_truncated(video: Path) -> bool:
+    """True when the MP4 has an mdat of size 0 (recording never finalized)."""
+    with video.open("rb") as f:
+        off = 0
+        while True:
+            f.seek(off)
+            head = f.read(8)
+            if len(head) < 8:
+                raise FpvError(f"{video}: no mdat atom found")
+            atom_size, atom_type = struct.unpack(">I4s", head)
+            if atom_type == b"mdat":
+                return atom_size == 0
+            if atom_size < 8:
+                raise FpvError(f"{video}: atom {atom_type!r} at {off} has size {atom_size}")
+            off += atom_size
+
+
+def blackbox_craft(log: Path) -> str:
+    with log.open("rb") as f:
+        head = f.read(65536)
+    m = re.search(rb"H Craft name:([^\r\n]*)", head)
+    if not m:
+        raise FpvError(f"{log}: no 'H Craft name' header in the first 64 KiB")
+    return m.group(1).decode("ascii", errors="replace").strip()
+
+
+def blackbox_durations(gyroflow: Path, video: Path, log: Path, work: Path) -> list[float]:
+    """Durations of the logs inside a blackbox file, as parsed by Gyroflow (project export, no render)."""
+    with tempfile.TemporaryDirectory(prefix="probe-", dir=work) as tmp:
+        params = {"output_folder": tmp, "output_filename": "probe.mp4"}
+        r = subprocess.run([str(gyroflow), str(video.resolve()), "-g", str(log.resolve()), "--export-project", "1",
+                            "-p", json.dumps(params)], capture_output=True, text=True, errors="replace")
+    if r.returncode != 0:
+        raise FpvError(f"gyroflow exited with {r.returncode} while reading {log}")
+    return [float(x) for x in re.findall(r"Blackbox log #\d+: Timestamp [\d.]+ \| Duration ([\d.]+)", r.stdout + r.stderr)]
+
+
+def osd_shows_text(osd_path: Path, text: str) -> bool:
+    """True when a row of the OSD spells the text (Betaflight glyphs below 128 are ASCII)."""
+    osd = read_osd(osd_path)
+    wanted = text.upper()
+    for _, glyphs in osd.frames[:: max(1, len(osd.frames) // 50)]:
+        for row in range(osd.rows):
+            cells = glyphs[row * osd.cols:(row + 1) * osd.cols]
+            line = "".join(chr(g) if 32 < g < 127 else " " for g in cells)
+            if wanted in line.upper().replace(" ", "") or wanted in line.upper():
+                return True
+    return False
+
+
+PROCESS_CODECS = {"h264": ("H.264/AVC", "h264_videotoolbox"), "hevc": ("H.265/HEVC", "hevc_videotoolbox")}
+
+
+def cmd_process(args) -> None:
+    """Whole ingest folder: VTX recordings are repaired if truncated, stabilized and get their OSD;
+    goggle recordings get OSD and SRT only."""
+    ns = argparse.Namespace
+    ingest, work, out_dir, gyroflow = Path(args.ingest), Path(args.work), Path(args.out_dir), Path(args.gyroflow)
+    for label, path in (("ingest", ingest), ("work", work), ("output", out_dir)):
+        if not path.is_dir():
+            raise FpvError(f"{label} directory does not exist: {path}")
+    gf_codec, ff_codec = PROCESS_CODECS[args.codec]
+    vtx = sorted(ingest.glob("AvatarS*.mp4"))
+    goggle = sorted(ingest.glob("AvatarG*.mp4"))
+    logs = sorted(p for pat in ("LOG*.TXT", "*.bbl", "*.BBL", "*.bfl", "*.BFL") for p in ingest.glob(pat))
+    if not vtx and not goggle:
+        raise FpvError(f"no AvatarS*.mp4 or AvatarG*.mp4 in {ingest}")
+    failures = []
+
+    def step(name: str, func, namespace) -> bool:
+        print(f"--- {name}", flush=True)
+        try:
+            func(namespace)
+            return True
+        except FpvError as e:
+            print(f"ERROR: {name}: {e}", file=sys.stderr, flush=True)
+            failures.append(f"{name}: {e}")
+            return False
+
+    # 1. VTX sources, repaired where the recording was cut.
+    sources = {}  # stem -> (video, osd)
+    cut = set()  # stems of repaired recordings: video shorter than its OSD, so OSD timestamps are used as recorded
+    for video in vtx:
+        osd = video.with_suffix(".osd")
+        final = out_dir / f"{video.stem}_stab_osd.mp4"
+        try:
+            if not osd.is_file():
+                raise FpvError(f"no {osd.name} next to {video.name}")
+            truncated = is_truncated(video)
+            if args.craft_in_osd == "require":
+                check_osd = osd
+                if truncated:
+                    # read_osd needs whole records; a cut file is trimmed in memory via a temporary copy
+                    with tempfile.TemporaryDirectory(prefix="osdchk-", dir=work) as tmp:
+                        cmd_repair_osd(ns(osd=str(osd), out=str(Path(tmp) / "t.osd")))
+                        shown = osd_shows_text(Path(tmp) / "t.osd", args.craft)
+                else:
+                    shown = osd_shows_text(check_osd, args.craft)
+                if not shown:
+                    print(f"skip   {video.name}: OSD does not show craft name {args.craft!r}")
+                    continue
+            if truncated:
+                fixed_video, fixed_osd = work / f"{video.stem}_repaired.mp4", work / f"{video.stem}_repaired.osd"
+                if not final.exists():
+                    fixed_video.unlink(missing_ok=True)
+                    fixed_osd.unlink(missing_ok=True)
+                    print(f"--- repair {video.name}", flush=True)
+                    cmd_repair(ns(video=str(video), fps=args.fps, out=str(fixed_video)))
+                    cmd_repair_osd(ns(osd=str(osd), out=str(fixed_osd)))
+                sources[video.stem] = (fixed_video, fixed_osd)
+                cut.add(video.stem)
+            else:
+                sources[video.stem] = (video, osd)
+        except FpvError as e:
+            print(f"ERROR: {video.name}: {e}", file=sys.stderr, flush=True)
+            failures.append(f"{video.name}: {e}")
+
+    # 2. Blackbox logs of this craft, with their durations.
+    candidates = {}  # log -> duration
+    pending = {stem: src for stem, src in sources.items() if not (out_dir / f"{stem}_stab_osd.mp4").exists()}
+    if pending:
+        probe_video_file = next(iter(pending.values()))[0]
+        for log in logs:
+            if log.stat().st_size == 0:
+                continue
+            try:
+                craft = blackbox_craft(log)
+                if craft != args.craft:
+                    print(f"log    {log.name}: craft {craft!r}, not {args.craft!r}")
+                    continue
+                durations = blackbox_durations(gyroflow, probe_video_file, log, work)
+                if len(durations) != 1:
+                    print(f"log    {log.name}: {len(durations)} logs in one file ({durations}), not used")
+                    continue
+                candidates[log] = durations[0]
+                print(f"log    {log.name}: {durations[0]:.3f} s")
+            except FpvError as e:
+                print(f"ERROR: {log.name}: {e}", file=sys.stderr, flush=True)
+                failures.append(f"{log.name}: {e}")
+
+    # 3. Pair each recording with the log of the closest duration, closest pairs first.
+    pairs = {}
+    video_durations = {stem: probe_video(src[0])["duration"] for stem, src in pending.items()}
+    ranked = sorted((abs(vd - ld), stem, log) for stem, vd in video_durations.items() for log, ld in candidates.items())
+    used = set()
+    for diff, stem, log in ranked:
+        if stem in pairs or log in used or diff > args.max_gyro_duration_diff_s:
+            continue
+        pairs[stem] = log
+        used.add(log)
+        print(f"pair   {stem} ({video_durations[stem]:.3f} s) <-> {log.name} ({candidates[log]:.3f} s)")
+    for stem in pending:
+        if stem not in pairs:
+            msg = (f"{stem}: no blackbox log of craft {args.craft!r} within {args.max_gyro_duration_diff_s} s of "
+                   f"{video_durations[stem]:.3f} s")
+            print(f"ERROR: {msg}", file=sys.stderr)
+            failures.append(msg)
+
+    # 4. Stabilize, then OSD.
+    for stem, (video, osd) in sources.items():
+        final = out_dir / f"{stem}_stab_osd.mp4"
+        if final.exists():
+            print(f"done   {final.name} exists")
+            continue
+        if stem not in pairs:
+            continue
+        stab = work / f"{stem}_stab.mp4"
+        stab.unlink(missing_ok=True)
+        if not step(f"stabilize {stem}", cmd_stabilize, ns(
+                gyroflow=str(gyroflow), video=str(video), gyro=str(pairs[stem]), preset=args.preset, codec=gf_codec,
+                bitrate_mbps=args.vtx_bitrate_mbps, min_sync_points=args.min_sync_points, out=str(stab))):
+            continue
+        step(f"osd {stem}", cmd_osd, ns(
+            video=str(stab), osd=str(osd), font=args.font, osd_position=args.osd_position,
+            osd_timing="raw" if stem in cut else "fit",
+            osd_blank_frames="skip", srt="none", srt_font=None, srt_fields=None, codec=ff_codec,
+            bitrate_mbps=args.vtx_bitrate_mbps, work=str(work), out=str(final)))
+
+    # 5. Goggle recordings: OSD and SRT only.
+    for video in goggle:
+        final = out_dir / f"{video.stem}_osd.mp4"
+        if final.exists():
+            print(f"done   {final.name} exists")
+            continue
+        step(f"osd {video.stem}", cmd_osd, ns(
+            video=str(video), osd=str(video.with_suffix(".osd")), font=args.font, osd_position=args.osd_position,
+            osd_timing="fit", osd_blank_frames="keep", srt=str(video.with_suffix(".srt")), srt_font=args.srt_font,
+            srt_fields=args.srt_fields, codec=ff_codec, bitrate_mbps=args.goggle_bitrate_mbps, work=str(work),
+            out=str(final)))
+
+    if failures:
+        raise FpvError(f"{len(failures)} failure(s):\n  " + "\n  ".join(failures))
+    print("all done")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -532,6 +738,28 @@ def main() -> None:
     g.add_argument("--min-sync-points", required=True, type=int, help="fail if autosync finds fewer sync points")
     g.add_argument("--out", required=True, help="output video, must not exist")
     g.set_defaults(func=cmd_stabilize)
+
+    b = sub.add_parser("process", help="process a whole ingest folder: VTX repair + stabilize + OSD, goggle OSD + SRT")
+    b.add_argument("--gyroflow", required=True, help="Gyroflow executable")
+    b.add_argument("--ingest", required=True, help="folder with AvatarS*/AvatarG* recordings and blackbox logs")
+    b.add_argument("--work", required=True, help="existing directory for intermediate files")
+    b.add_argument("--out-dir", required=True, help="existing directory for final videos")
+    b.add_argument("--craft", required=True, help="Betaflight craft name; only blackbox logs with this name are used")
+    b.add_argument("--preset", required=True, help=".gyroflow preset of this craft's camera")
+    b.add_argument("--craft-in-osd", required=True, choices=("require", "ignore"),
+                   help="require: only VTX recordings whose OSD shows the craft name are processed (mixed folders)")
+    b.add_argument("--fps", required=True, type=int, help="VTX recording frame rate, used when repairing truncated files")
+    b.add_argument("--min-sync-points", required=True, type=int)
+    b.add_argument("--max-gyro-duration-diff-s", required=True, type=float,
+                   help="largest accepted difference between a recording and its blackbox log")
+    b.add_argument("--font", required=True, help="Walksnail OSD font PNG")
+    b.add_argument("--osd-position", required=True, help="'center' or X,Y")
+    b.add_argument("--srt-font", required=True, help="TTF/TTC font for the goggle SRT line")
+    b.add_argument("--srt-fields", required=True, help=f"comma-separated: {','.join(SRT_FIELDS)}")
+    b.add_argument("--codec", required=True, choices=tuple(PROCESS_CODECS))
+    b.add_argument("--vtx-bitrate-mbps", required=True, type=int)
+    b.add_argument("--goggle-bitrate-mbps", required=True, type=int)
+    b.set_defaults(func=cmd_process)
 
     args = p.parse_args()
     try:

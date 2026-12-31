@@ -96,29 +96,53 @@ Not covered: firmware flashing, calibration (accel, compass, radio), motor test,
 
 ## Walksnail footage: `fpv_video.py`
 
-Needs `ffmpeg` and `ffprobe` in PATH. Work in progress: only the OSD step exists.
+Replaces the manual Gyroflow + Walksnail OSD Tool steps. Needs `ffmpeg`/`ffprobe` in PATH and Gyroflow
+(`brew install --cask gyroflow`).
+
+Copy everything into one folder: goggle recordings (`AvatarG*.mp4/.osd/.srt`), VTX recordings
+(`AvatarS*.mp4/.osd`) and blackbox logs (`LOG*.TXT`, `*.bbl`). Files of several quads can share the
+folder as long as their names do not collide; run `process` once per craft.
 
 ```sh
-# burn the goggle .osd (and .srt line) into a video; replaces Walksnail OSD Tool
-uv run scripts/fpv_video.py osd --video AvatarG0001.mp4 --osd AvatarG0001.osd \
-    --font WS_BTFL_Super_sneaky_36.png --osd-position center --osd-timing fit \
-    --srt AvatarG0001.srt --srt-font /System/Library/Fonts/Menlo.ttc \
-    --srt-fields signal,latency,bitrate,distance \
-    --codec hevc_videotoolbox --bitrate-mbps 25 --work work --out AvatarG0001_osd.mp4
+uv run scripts/fpv_video.py process \
+    --gyroflow /Applications/Gyroflow.app/Contents/MacOS/gyroflow \
+    --ingest ~/Movies/fpv-footage/ingest --work ~/Movies/fpv-footage/work \
+    --out-dir ~/Movies/fpv-footage/output \
+    --craft FlyLens75 --craft-in-osd require --preset gyroflow/flylens75.gyroflow --fps 60 \
+    --min-sync-points 3 --max-gyro-duration-diff-s 10 \
+    --font WS_BTFL_Super_sneaky_36.png --osd-position center \
+    --srt-font /System/Library/Fonts/Menlo.ttc --srt-fields signal,latency,bitrate,distance \
+    --codec hevc --vtx-bitrate-mbps 50 --goggle-bitrate-mbps 25
 ```
 
-`--srt none` skips the SRT line. `--osd-timing fit` scales the OSD timestamps to the video duration
-(Walksnail OSD Tool's "adjust playback speed"); `raw` uses them as recorded. Frame timestamps of the
-input are kept (goggle recordings can be variable frame rate). The output must not exist; the frame
-count and duration of the result are checked against the input.
+- VTX recording: repaired if truncated, stabilized with the blackbox log, OSD from its own `.osd`
+  -> `<name>_stab_osd.mp4`.
+- Goggle recording: OSD and SRT line only -> `<name>_osd.mp4`.
+- `--craft-in-osd require`: a VTX recording is processed only if its OSD shows the craft name (needs the
+  craft name OSD element); `ignore` processes every VTX recording.
+- Blackbox pairing: logs whose `Craft name` header equals `--craft`, matched to the recording with the
+  closest duration. Files holding more than one log are listed and not used.
+- A final output that already exists is skipped; a failed item is reported at the end, exit code 1.
+
+Single steps: `repair` (MP4 cut by power loss: mdat without size, no moov), `repair-osd`, `stabilize`,
+`osd`. See `--help` of each.
+
+Gyroflow preset (`gyroflow/<craft>.gyroflow`): must contain `calibration_data` (lens profile) and
+`synchronization.do_autosync = true`. The CLI drops `-s` sync settings when the lens profile is passed
+as a separate file, so both go in the preset. Smoothing and other stabilization settings exported from
+the GUI ("Export preset") can be merged into the same file.
+
+VTX `.osd` files contain a blank frame before each redraw (about 40 % of frames); `osd
+--osd-blank-frames skip` holds the previous frame instead.
 
 A card that macOS reports as "not readable" while the goggle plays it: exFAT filesystem with a FAT32
 partition type in the MBR. Check with `sudo fsck_exfat -n /dev/rdiskNs1`, then set the type to 07
-(`sudo fdisk -e /dev/diskN`: `setpid 1`, `07`, `write`, `quit`).
+(`printf 'setpid 1\n07\nwrite\nquit\n' | sudo fdisk -e /dev/diskN`).
 
 ## Test status
 
 - `bf.py` (all commands, including `font`) and `bf_fw.py` (all commands): run against a real FC, Sector 30,
   Betaflight 4.5.2 -> 2026.12.2 on 2026-12-28.
 - `ap.py`: simulated MAVLink vehicle only.
-- `fpv_video.py osd`: run on a Goggles X 1080p60 recording (Betaflight OSD, 53x20 grid) on 2026-12-31.
+- `fpv_video.py`: all commands run on FlyLens75 footage (1080p60 VTX + goggle recordings, OpenLager blackbox),
+  Gyroflow 1.7.1, on 2026-12-31. Lens profile in `gyroflow/flylens75.gyroflow` not yet confirmed against the camera.
