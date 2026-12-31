@@ -174,6 +174,25 @@ def probe_video(path: Path) -> dict:
             "duration": float(info["format"]["duration"])}
 
 
+def find_freeze(video: Path, max_gap_s: float) -> tuple[float, int, float] | None:
+    """First gap between frames longer than max_gap_s (goggle lost the link and kept recording).
+    Returns (time the picture ends, frames before the gap, gap length)."""
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
+           "-of", "csv=p=0", str(video)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise FpvError(f"ffprobe failed on {video}: {r.stderr.strip()}")
+    times = sorted(float(x.strip(",")) for x in r.stdout.split())
+    if len(times) < 3:
+        raise FpvError(f"{video}: {len(times)} frames, cannot look for a freeze")
+    deltas = sorted(b - a for a, b in zip(times, times[1:]))
+    frame_s = deltas[len(deltas) // 2]
+    for n, (a, b) in enumerate(zip(times, times[1:]), 1):
+        if b - a > max_gap_s:
+            return a + frame_s, n, b - a
+    return None
+
+
 def parse_position(text: str, video_w: int, video_h: int, grid_w: int, grid_h: int) -> tuple[int, int]:
     if text == "center":
         return (video_w - grid_w) // 2, (video_h - grid_h) // 2
@@ -218,6 +237,19 @@ def cmd_osd(args) -> None:
         if not osd.frames:
             raise FpvError(f"{args.osd}: every OSD frame is blank")
 
+    cut_s = None
+    if args.cut_at_freeze_s != "none":
+        try:
+            max_gap_s = float(args.cut_at_freeze_s)
+        except ValueError:
+            raise FpvError(f"--cut-at-freeze-s must be seconds or 'none', got {args.cut_at_freeze_s!r}") from None
+        freeze = find_freeze(video, max_gap_s)
+        if freeze:
+            cut_s, frames_before, gap_s = freeze
+            print(f"freeze {video.name}: no frames for {gap_s:.3f} s after {cut_s:.3f} s; cutting there, "
+                  f"{info['frames'] - frames_before} later frames ({info['duration'] - cut_s - gap_s:.3f} s) dropped")
+            info["duration"], info["frames"] = cut_s, frames_before
+
     srt, srt_font, srt_fields = None, None, None
     if args.srt != "none":
         if args.srt_font is None or args.srt_fields is None:
@@ -246,8 +278,8 @@ def cmd_osd(args) -> None:
     if srt:
         events += [(e.start_s, "srt", i) for i, e in enumerate(srt)]
     events.sort(key=lambda e: e[0])
-    if args.osd_timing == "raw":
-        # A recording cut by power loss is shorter than its OSD; what lies past the video is not drawn.
+    if args.osd_timing == "raw" or cut_s is not None:
+        # The video is shorter than its OSD (cut by power loss or at a freeze); what lies past it is not drawn.
         events = [e for e in events if e[0] < info["duration"]]
         if not events:
             raise FpvError(f"no OSD frame inside the {info['duration']:.3f} s of video")
@@ -310,6 +342,7 @@ def cmd_osd(args) -> None:
         print(f"overlay {len(segments)} images")
 
         cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-n",
+               *(["-t", f"{cut_s:.6f}"] if cut_s is not None else []),
                "-i", str(video), "-f", "concat", "-safe", "0", "-i", str(tmp / "overlay.ffconcat"),
                "-filter_complex", "[1:v]format=rgba[o];[0:v][o]overlay=0:0:eof_action=repeat:format=auto[v]",
                "-map", "[v]", "-map", "0:a?", "-c:a", "copy",
@@ -675,7 +708,7 @@ def cmd_process(args) -> None:
         step(f"osd {stem}", cmd_osd, ns(
             video=str(stab), osd=str(osd), font=args.font, osd_position=args.osd_position,
             osd_timing="raw" if stem in cut else "fit",
-            osd_blank_frames="skip", srt="none", srt_font=None, srt_fields=None, codec=ff_codec,
+            osd_blank_frames="skip", cut_at_freeze_s="none", srt="none", srt_font=None, srt_fields=None, codec=ff_codec,
             bitrate_mbps=args.vtx_bitrate_mbps, work=str(work), out=str(final)))
 
     # 5. Goggle recordings: OSD and SRT only.
@@ -686,7 +719,8 @@ def cmd_process(args) -> None:
             continue
         step(f"osd {video.stem}", cmd_osd, ns(
             video=str(video), osd=str(video.with_suffix(".osd")), font=args.font, osd_position=args.osd_position,
-            osd_timing="fit", osd_blank_frames="keep", srt=str(video.with_suffix(".srt")), srt_font=args.srt_font,
+            osd_timing="fit", osd_blank_frames="keep", cut_at_freeze_s=str(args.goggle_cut_at_freeze_s),
+            srt=str(video.with_suffix(".srt")), srt_font=args.srt_font,
             srt_fields=args.srt_fields, codec=ff_codec, bitrate_mbps=args.goggle_bitrate_mbps, work=str(work),
             out=str(final)))
 
@@ -708,6 +742,9 @@ def main() -> None:
                    help="fit: scale OSD timestamps to the video duration; raw: use them as recorded")
     o.add_argument("--osd-blank-frames", required=True, choices=("keep", "skip"),
                    help="skip: ignore completely blank OSD frames (VTX recordings contain the clear before each redraw)")
+    o.add_argument("--cut-at-freeze-s", required=True,
+                   help="seconds or 'none': end the output at the first gap between frames longer than this "
+                        "(goggle recording continues with a frozen picture after link loss)")
     o.add_argument("--srt", required=True, help=".srt file recorded by the goggle, or 'none'")
     o.add_argument("--srt-font", help="TTF/TTC font for the SRT text (with --srt FILE)")
     o.add_argument("--srt-fields", help=f"comma-separated, in display order: {','.join(SRT_FIELDS)} (with --srt FILE)")
@@ -759,6 +796,8 @@ def main() -> None:
     b.add_argument("--codec", required=True, choices=tuple(PROCESS_CODECS))
     b.add_argument("--vtx-bitrate-mbps", required=True, type=int)
     b.add_argument("--goggle-bitrate-mbps", required=True, type=int)
+    b.add_argument("--goggle-cut-at-freeze-s", required=True,
+                   help="seconds or 'none': end a goggle recording at the first frame gap longer than this")
     b.set_defaults(func=cmd_process)
 
     args = p.parse_args()

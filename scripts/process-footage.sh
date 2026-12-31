@@ -29,4 +29,4 @@ exec uv run "$REPO/scripts/fpv_video.py" process \
     --min-sync-points 3 --max-gyro-duration-diff-s 15 \
     --font "$OSD_FONT" --osd-position center \
     --srt-font "$SRT_FONT" --srt-fields signal,latency,bitrate,distance \
-    --codec hevc --vtx-bitrate-mbps 50 --goggle-bitrate-mbps 25
+    --codec hevc --vtx-bitrate-mbps 50 --goggle-bitrate-mbps 25 --goggle-cut-at-freeze-s 5

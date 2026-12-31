@@ -121,12 +121,14 @@ uv run scripts/fpv_video.py process \
     --min-sync-points 3 --max-gyro-duration-diff-s 10 \
     --font WS_BTFL_Super_sneaky_36.png --osd-position center \
     --srt-font /System/Library/Fonts/Menlo.ttc --srt-fields signal,latency,bitrate,distance \
-    --codec hevc --vtx-bitrate-mbps 50 --goggle-bitrate-mbps 25
+    --codec hevc --vtx-bitrate-mbps 50 --goggle-bitrate-mbps 25 --goggle-cut-at-freeze-s 5
 ```
 
 - VTX recording: repaired if truncated, stabilized with the blackbox log, OSD from its own `.osd`
   -> `<name>_stab_osd.mp4`.
-- Goggle recording: OSD and SRT line only -> `<name>_osd.mp4`.
+- Goggle recording: OSD and SRT line only -> `<name>_osd.mp4`. After link loss (crash, battery out) the
+  goggle keeps recording a frozen picture; the output ends at the first gap between frames longer than
+  `--goggle-cut-at-freeze-s`.
 - `--craft-in-osd require`: a VTX recording is processed only if its OSD shows the craft name (needs the
   craft name OSD element); `ignore` processes every VTX recording.
 - Blackbox pairing: logs whose `Craft name` header equals `--craft`, matched to the recording with the
