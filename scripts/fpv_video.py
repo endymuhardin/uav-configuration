@@ -1,0 +1,349 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pillow>=10.0"]
+# ///
+"""Walksnail footage processing: burn the goggle .osd / .srt into a video with ffmpeg."""
+
+import argparse
+import json
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+OSD_HEADER_BYTES = 40
+# Glyph cell size per video height, as drawn by the goggle.
+GLYPH_SIZE_BY_HEIGHT = {540: (18, 27), 720: (24, 36), 1080: (36, 54), 1440: (48, 72), 2160: (72, 108)}
+# Font PNG layouts: glyph cell sizes, tried in this order for 1..4 pages (same order as Walksnail OSD Tool).
+FONT_CELL_SIZES = [(24, 36), (36, 54), (48, 72), (72, 108), (18, 27)]
+BLANK_GLYPHS = {0x00, 0x20}
+# SRT text placement, same as Walksnail OSD Tool: x/y in % of the frame, text height in px at 1080 lines.
+SRT_X_PCT = 1.5
+SRT_Y_PCT = 95.0
+SRT_TEXT_PX_AT_1080 = 35.0
+SRT_COLOR = (240, 240, 240, 255)
+SRT_FIELDS = ("time", "sbat", "gbat", "signal", "latency", "bitrate", "distance")
+SRT_LINE = re.compile(
+    r"Signal:(?P<signal>\d+) CH:(?P<channel>\d+) FlightTime:(?P<time>\d+) SBat:(?P<sbat>[\d.]+)V "
+    r"GBat:(?P<gbat>[\d.]+)V Delay:(?P<latency>\d+)ms Bitrate:(?P<bitrate>[\d.]+)Mbps Distance:(?P<distance>\d+)m"
+)
+SRT_TIME = re.compile(r"(\d+):(\d+):(\d+),(\d+) --> (\d+):(\d+):(\d+),(\d+)")
+CODECS = ("h264_videotoolbox", "hevc_videotoolbox", "libx264", "libx265")
+DURATION_TOLERANCE_S = 0.5
+
+
+class FpvError(Exception):
+    pass
+
+
+@dataclass
+class OsdFile:
+    fc: str
+    cols: int
+    rows: int
+    frames: list[tuple[int, tuple[int, ...]]]  # (time_ms, glyph indexes row-major)
+
+    @property
+    def duration_s(self) -> float:
+        first, last = self.frames[0][0], self.frames[-1][0]
+        interval = (last - first) / (len(self.frames) - 1)
+        return (last + interval) / 1000.0
+
+
+def read_osd(path: Path) -> OsdFile:
+    data = path.read_bytes()
+    if len(data) < OSD_HEADER_BYTES:
+        raise FpvError(f"{path}: {len(data)} bytes, shorter than the {OSD_HEADER_BYTES}-byte header")
+    fc = data[:4].decode("ascii", errors="replace")
+    cols, rows = struct.unpack_from("<HH", data, 36)
+    if cols == 0 or rows == 0:
+        raise FpvError(f"{path}: header grid size is {cols}x{rows}")
+    frame_bytes = 4 + cols * rows * 2
+    body = len(data) - OSD_HEADER_BYTES
+    if body % frame_bytes != 0:
+        raise FpvError(f"{path}: {body} bytes of frames is not a multiple of {frame_bytes} (grid {cols}x{rows})")
+    count = body // frame_bytes
+    if count < 2:
+        raise FpvError(f"{path}: {count} OSD frames, need at least 2")
+    fmt = f"<I{cols * rows}H"
+    frames = []
+    for i in range(count):
+        t, *glyphs = struct.unpack_from(fmt, data, OSD_HEADER_BYTES + i * frame_bytes)
+        frames.append((t, tuple(glyphs)))
+    times = [t for t, _ in frames]
+    if times != sorted(times):
+        raise FpvError(f"{path}: OSD frame timestamps are not ascending")
+    return OsdFile(fc, cols, rows, frames)
+
+
+class OsdFont:
+    def __init__(self, path: Path, cell: tuple[int, int]):
+        try:
+            image = Image.open(path).convert("RGBA")
+        except OSError as e:
+            raise FpvError(f"cannot read font {path}: {e}") from e
+        width, height = image.size
+        layout = None
+        for pages in (1, 2, 3, 4):
+            for cw, ch in FONT_CELL_SIZES:
+                if width == cw * pages and height % ch == 0 and (height // ch) % 256 == 0:
+                    layout = (pages, cw, ch)
+                    break
+            if layout:
+                break
+        if layout is None:
+            raise FpvError(f"{path}: {width}x{height} is not a Walksnail font layout")
+        pages, cw, ch = layout
+        per_page = height // ch
+        self.path = path
+        self.glyphs = []
+        for page in range(pages):
+            for i in range(per_page):
+                glyph = image.crop((page * cw, i * ch, (page + 1) * cw, (i + 1) * ch))
+                if (cw, ch) != cell:
+                    glyph = glyph.resize(cell, Image.LANCZOS)
+                self.glyphs.append(glyph)
+
+
+@dataclass
+class SrtEntry:
+    start_s: float
+    values: dict[str, str]
+
+
+def read_srt(path: Path) -> list[SrtEntry]:
+    entries = []
+    blocks = re.split(r"\r?\n\r?\n", path.read_text(encoding="utf-8").strip())
+    for n, block in enumerate(blocks, 1):
+        lines = block.splitlines()
+        if len(lines) < 3:
+            raise FpvError(f"{path}: block {n} has {len(lines)} lines, expected index, time, data")
+        tm = SRT_TIME.fullmatch(lines[1].strip())
+        if not tm:
+            raise FpvError(f"{path}: block {n} has an unreadable time line: {lines[1]!r}")
+        h, m, s, ms = (int(x) for x in tm.groups()[:4])
+        dm = SRT_LINE.search(lines[2])
+        if not dm:
+            raise FpvError(f"{path}: block {n} has an unreadable data line: {lines[2]!r}")
+        entries.append(SrtEntry(h * 3600 + m * 60 + s + ms / 1000.0, dm.groupdict()))
+    if not entries:
+        raise FpvError(f"{path}: no SRT entries")
+    return entries
+
+
+def srt_text(values: dict[str, str], fields: list[str]) -> str:
+    parts = []
+    for f in fields:
+        v = values[f]
+        if f == "time":
+            parts.append(f"Time:{int(v) // 60}:{int(v) % 60:02d}")
+        elif f == "sbat":
+            parts.append(f"SBat:{float(v):4.1f}V")
+        elif f == "gbat":
+            parts.append(f"GBat:{float(v):4.1f}V")
+        elif f == "signal":
+            parts.append(f"Signal:{v}")
+        elif f == "latency":
+            parts.append(f"Latency:{int(v):3d}ms")
+        elif f == "bitrate":
+            parts.append(f"Bitrate:{float(v):4.1f}Mbps")
+        elif f == "distance":
+            d = int(v)
+            parts.append(f"Distance:{d / 1000:.2f}km" if d > 999 else f"Distance:{d:3d}m")
+    return "  ".join(parts)
+
+
+def probe_video(path: Path) -> dict:
+    cmd = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
+           "-show_entries", "stream=width,height,nb_read_packets:format=duration", "-of", "json", str(path)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise FpvError(f"ffprobe failed on {path}: {r.stderr.strip()}")
+    info = json.loads(r.stdout)
+    if not info.get("streams"):
+        raise FpvError(f"{path}: no video stream")
+    s = info["streams"][0]
+    return {"width": int(s["width"]), "height": int(s["height"]), "frames": int(s["nb_read_packets"]),
+            "duration": float(info["format"]["duration"])}
+
+
+def parse_position(text: str, video_w: int, video_h: int, grid_w: int, grid_h: int) -> tuple[int, int]:
+    if text == "center":
+        return (video_w - grid_w) // 2, (video_h - grid_h) // 2
+    m = re.fullmatch(r"(-?\d+),(-?\d+)", text)
+    if not m:
+        raise FpvError(f"--osd-position must be 'center' or X,Y in pixels, got {text!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def cmd_osd(args) -> None:
+    for tool in ("ffmpeg", "ffprobe"):
+        if shutil.which(tool) is None:
+            raise FpvError(f"{tool} not found in PATH")
+    video, out, work = Path(args.video), Path(args.out), Path(args.work)
+    if not video.is_file():
+        raise FpvError(f"video not found: {video}")
+    if out.exists():
+        raise FpvError(f"output already exists: {out}")
+    if not out.parent.is_dir():
+        raise FpvError(f"output directory does not exist: {out.parent}")
+    if not work.is_dir():
+        raise FpvError(f"work directory does not exist: {work}")
+
+    info = probe_video(video)
+    if info["height"] not in GLYPH_SIZE_BY_HEIGHT:
+        raise FpvError(f"{video}: no OSD glyph size for a height of {info['height']} "
+                       f"(known: {sorted(GLYPH_SIZE_BY_HEIGHT)})")
+    cell = GLYPH_SIZE_BY_HEIGHT[info["height"]]
+
+    osd = read_osd(Path(args.osd))
+    font = OsdFont(Path(args.font), cell)
+    pos = parse_position(args.osd_position, info["width"], info["height"], osd.cols * cell[0], osd.rows * cell[1])
+    if args.osd_timing == "fit":
+        scale = info["duration"] / osd.duration_s
+    else:
+        scale = 1.0
+
+    srt, srt_font, srt_fields = None, None, None
+    if args.srt != "none":
+        if args.srt_font is None or args.srt_fields is None:
+            raise FpvError("--srt with a file needs --srt-font and --srt-fields")
+        srt_fields = args.srt_fields.split(",")
+        unknown = [f for f in srt_fields if f not in SRT_FIELDS]
+        if unknown:
+            raise FpvError(f"unknown --srt-fields {unknown}, known: {', '.join(SRT_FIELDS)}")
+        srt = read_srt(Path(args.srt))
+        try:
+            srt_font = ImageFont.truetype(args.srt_font, round(SRT_TEXT_PX_AT_1080 / 1080 * info["height"]))
+        except OSError as e:
+            raise FpvError(f"cannot load --srt-font {args.srt_font}: {e}") from e
+    elif args.srt_font is not None or args.srt_fields is not None:
+        raise FpvError("--srt-font / --srt-fields given with --srt none")
+
+    print(f"video  {video.name}: {info['width']}x{info['height']}, {info['frames']} frames, {info['duration']:.3f} s")
+    print(f"osd    {Path(args.osd).name}: {osd.fc}, grid {osd.cols}x{osd.rows}, {len(osd.frames)} frames, "
+          f"{osd.duration_s:.3f} s, time scale {scale:.5f}, position {pos[0]},{pos[1]}")
+    if srt:
+        print(f"srt    {Path(args.srt).name}: {len(srt)} entries, fields {','.join(srt_fields)}")
+
+    # Timeline of overlay changes: (time_s, osd index or None, srt index or None).
+    events = [(t / 1000.0 * scale, "osd", i) for i, (t, _) in enumerate(osd.frames)]
+    if srt:
+        events += [(e.start_s, "srt", i) for i, e in enumerate(srt)]
+    events.sort(key=lambda e: e[0])
+
+    missing_glyphs = set()
+
+    def render(osd_i, srt_i) -> Image.Image:
+        img = Image.new("RGBA", (info["width"], info["height"]), (0, 0, 0, 0))
+        if osd_i is not None:
+            for n, g in enumerate(osd.frames[osd_i][1]):
+                if g in BLANK_GLYPHS:
+                    continue
+                if g >= len(font.glyphs):
+                    missing_glyphs.add(g)
+                    continue
+                x = pos[0] + (n % osd.cols) * cell[0]
+                y = pos[1] + (n // osd.cols) * cell[1]
+                img.alpha_composite(font.glyphs[g], (x, y)) if 0 <= x <= info["width"] - cell[0] and \
+                    0 <= y <= info["height"] - cell[1] else img.paste(font.glyphs[g], (x, y), font.glyphs[g])
+        if srt_i is not None:
+            ImageDraw.Draw(img).text((SRT_X_PCT / 100 * info["width"], SRT_Y_PCT / 100 * info["height"]),
+                                     srt_text(srt[srt_i].values, srt_fields), font=srt_font, fill=SRT_COLOR)
+        return img
+
+    with tempfile.TemporaryDirectory(prefix="osd-", dir=work) as tmp:
+        tmp = Path(tmp)
+        segments = []  # (png name, start time)
+        osd_i = srt_i = None
+        last_state = None
+        if events[0][0] > 0:
+            render(None, None).save(tmp / "blank.png", compress_level=1)
+            segments.append(("blank.png", 0.0))
+        for t, kind, i in events:
+            if kind == "osd":
+                osd_i = i
+            else:
+                srt_i = i
+            state = (osd.frames[osd_i][1] if osd_i is not None else None, srt_i)
+            if state == last_state:
+                continue
+            last_state = state
+            if segments and t <= segments[-1][1]:
+                # Same instant as the previous overlay: the later state replaces it.
+                name = segments[-1][0]
+            else:
+                name = f"o{len(segments):06d}.png"
+                segments.append((name, t))
+            render(osd_i, srt_i).save(tmp / name, compress_level=1)
+        if missing_glyphs:
+            raise FpvError(f"{args.font} has {len(font.glyphs)} glyphs, the OSD uses indexes "
+                           f"{sorted(missing_glyphs)}")
+        if segments[-1][1] >= info["duration"]:
+            raise FpvError(f"overlay timeline ({segments[-1][1]:.3f} s) runs past the video ({info['duration']:.3f} s)")
+
+        lines = ["ffconcat version 1.0"]
+        for n, (name, start) in enumerate(segments):
+            end = segments[n + 1][1] if n + 1 < len(segments) else info["duration"]
+            lines += [f"file '{name}'", f"duration {end - start:.6f}"]
+        (tmp / "overlay.ffconcat").write_text("\n".join(lines) + "\n")
+        print(f"overlay {len(segments)} images")
+
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-stats", "-n",
+               "-i", str(video), "-f", "concat", "-safe", "0", "-i", str(tmp / "overlay.ffconcat"),
+               "-filter_complex", "[1:v]format=rgba[o];[0:v][o]overlay=0:0:eof_action=repeat:format=auto[v]",
+               "-map", "[v]", "-map", "0:a?", "-c:a", "copy",
+               "-c:v", args.codec, "-b:v", f"{args.bitrate_mbps}M", "-pix_fmt", "yuv420p",
+               "-fps_mode", "passthrough"]
+        if args.codec in ("hevc_videotoolbox", "libx265"):
+            cmd += ["-tag:v", "hvc1"]  # required for QuickTime playback of HEVC in mp4
+        cmd.append(str(out))
+        r = subprocess.run(cmd)
+        if r.returncode != 0:
+            raise FpvError(f"ffmpeg exited with {r.returncode}")
+
+    result = probe_video(out)
+    if result["frames"] != info["frames"]:
+        raise FpvError(f"{out}: {result['frames']} frames, input has {info['frames']}")
+    if abs(result["duration"] - info["duration"]) > DURATION_TOLERANCE_S:
+        raise FpvError(f"{out}: duration {result['duration']:.3f} s, input is {info['duration']:.3f} s")
+    print(f"wrote  {out}: {result['frames']} frames, {result['duration']:.3f} s")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    o = sub.add_parser("osd", help="burn a Walksnail .osd (and .srt) into a video")
+    o.add_argument("--video", required=True, help="input video")
+    o.add_argument("--osd", required=True, help=".osd file recorded by the goggle")
+    o.add_argument("--font", required=True, help="Walksnail OSD font PNG")
+    o.add_argument("--osd-position", required=True, help="'center' or X,Y pixel offset of the OSD grid")
+    o.add_argument("--osd-timing", required=True, choices=("fit", "raw"),
+                   help="fit: scale OSD timestamps to the video duration; raw: use them as recorded")
+    o.add_argument("--srt", required=True, help=".srt file recorded by the goggle, or 'none'")
+    o.add_argument("--srt-font", help="TTF/TTC font for the SRT text (with --srt FILE)")
+    o.add_argument("--srt-fields", help=f"comma-separated, in display order: {','.join(SRT_FIELDS)} (with --srt FILE)")
+    o.add_argument("--codec", required=True, choices=CODECS)
+    o.add_argument("--bitrate-mbps", required=True, type=int)
+    o.add_argument("--work", required=True, help="existing directory for temporary overlay images")
+    o.add_argument("--out", required=True, help="output video, must not exist")
+    o.set_defaults(func=cmd_osd)
+
+    args = p.parse_args()
+    try:
+        args.func(args)
+    except FpvError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

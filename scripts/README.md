@@ -94,8 +94,31 @@ and fails if the file names a parameter the FC does not have. It does not reboot
 
 Not covered: firmware flashing, calibration (accel, compass, radio), motor test, mission upload.
 
+## Walksnail footage: `fpv_video.py`
+
+Needs `ffmpeg` and `ffprobe` in PATH. Work in progress: only the OSD step exists.
+
+```sh
+# burn the goggle .osd (and .srt line) into a video; replaces Walksnail OSD Tool
+uv run scripts/fpv_video.py osd --video AvatarG0001.mp4 --osd AvatarG0001.osd \
+    --font WS_BTFL_Super_sneaky_36.png --osd-position center --osd-timing fit \
+    --srt AvatarG0001.srt --srt-font /System/Library/Fonts/Menlo.ttc \
+    --srt-fields signal,latency,bitrate,distance \
+    --codec hevc_videotoolbox --bitrate-mbps 25 --work work --out AvatarG0001_osd.mp4
+```
+
+`--srt none` skips the SRT line. `--osd-timing fit` scales the OSD timestamps to the video duration
+(Walksnail OSD Tool's "adjust playback speed"); `raw` uses them as recorded. Frame timestamps of the
+input are kept (goggle recordings can be variable frame rate). The output must not exist; the frame
+count and duration of the result are checked against the input.
+
+A card that macOS reports as "not readable" while the goggle plays it: exFAT filesystem with a FAT32
+partition type in the MBR. Check with `sudo fsck_exfat -n /dev/rdiskNs1`, then set the type to 07
+(`sudo fdisk -e /dev/diskN`: `setpid 1`, `07`, `write`, `quit`).
+
 ## Test status
 
 - `bf.py` (all commands, including `font`) and `bf_fw.py` (all commands): run against a real FC, Sector 30,
   Betaflight 4.5.2 -> 2026.12.2 on 2026-12-28.
 - `ap.py`: simulated MAVLink vehicle only.
+- `fpv_video.py osd`: run on a Goggles X 1080p60 recording (Betaflight OSD, 53x20 grid) on 2026-12-31.
