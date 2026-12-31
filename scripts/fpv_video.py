@@ -729,6 +729,14 @@ def cmd_process(args) -> None:
     print("all done")
 
 
+def cmd_osd_shows(args) -> None:
+    """Exit 0 when the OSD shows the text (e.g. the craft name), 3 when it does not."""
+    osd = Path(args.osd)
+    if not osd.is_file():
+        raise FpvError(f"osd not found: {osd}")
+    sys.exit(0 if osd_shows_text(osd, args.text) else 3)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
@@ -764,6 +772,11 @@ def main() -> None:
     ro.add_argument("--osd", required=True)
     ro.add_argument("--out", required=True, help="output .osd, must not exist")
     ro.set_defaults(func=cmd_repair_osd)
+
+    sh = sub.add_parser("osd-shows", help="exit 0 if the OSD shows a text such as the craft name, 3 if not")
+    sh.add_argument("--osd", required=True)
+    sh.add_argument("--text", required=True)
+    sh.set_defaults(func=cmd_osd_shows)
 
     g = sub.add_parser("stabilize", help="stabilize a video with the Gyroflow CLI and a blackbox log")
     g.add_argument("--gyroflow", required=True, help="Gyroflow executable, e.g. /Applications/Gyroflow.app/Contents/MacOS/gyroflow")

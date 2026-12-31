@@ -1,0 +1,37 @@
+Flywoo FlyLens75
+- Happymodel x12 12A 1-2s ELRS
+- Rcinpower 1002 14000kv
+- Gemfan 1635 40mm 3 blade
+- Happymodel Blackbox Logger
+- Betaflight 2026.06.0-alpha
+- Walksnail 1s nano kit v2 39.44.5
+  - 350mW
+  - 1080p
+  - Bitrate : High
+  - Framerate : High
+  - Sharpness : 3
+  - Saturation : 3
+  - Scene : day
+  - WB : 5000
+  - 3D-NR : Low
+- Gyroflow 1.7.1
+  - Lens Profile : Walksnail Avatar mini 1s kit nano
+  - Rotation : Pitch 10
+  - IMU orientation : ZYx
+  - Stabilization : Default
+    - FOV : 1
+    - Smoothness : 0.5s
+    - Lock Horizon : Off
+
+Radiomaster Pocket ExpressLRS
+- EdgeTX 2.12.0
+  - Baudrate 5M
+  - ADC Off
+- Radiomaster Nomad
+   ExpressLRS 4.0.0
+  - Dynamic Power On, Max Power 1000mW
+  - Packet Rate 250Hz
+
+Walksnail Goggle-X
+- Stock Antenna
+- Firmware 39.44.5

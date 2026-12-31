@@ -6,30 +6,26 @@
    "h": 1080,
    "w": 1920
   },
-  "calibrated_by": "Nohira Kosuke",
-  "calibrator_version": "1.5.4",
+  "calibrated_by": "minisnail",
+  "calibrator_version": "1.2.0",
   "camera_brand": "Walksnail",
-  "camera_model": "Avatar HD Mini 1s Lite",
+  "camera_model": "Avatar mini 1s kit nano",
   "camera_setting": "",
   "compatible_settings": [],
-  "crop": null,
-  "crop_factor": null,
-  "date": "2024-08-09",
-  "digital_lens": null,
-  "digital_lens_params": null,
-  "distortion_model": null,
+  "date": "2022-10-06",
+  "distortion_model_id": 0,
   "fisheye_params": {
-   "RMS_error": 0.5210366331910949,
+   "RMS_error": 0.2691462105366677,
    "camera_matrix": [
     [
-     794.6692911638156,
+     802.745884259058,
      0.0,
-     974.8093708899064
+     926.950913867928
     ],
     [
      0.0,
-     795.0526496016363,
-     511.4581561182778
+     801.9781023007595,
+     524.0156657254498
     ],
     [
      0.0,
@@ -38,26 +34,24 @@
     ]
    ],
    "distortion_coeffs": [
-    0.008064489207325052,
-    -0.058189813235494874,
-    0.032066357508787446,
-    -0.007640948146204431
+    0.014442608098868754,
+    -0.08402755216292797,
+    0.05275773130260017,
+    -0.013288668367024217
    ],
    "radial_distortion_limit": null
   },
-  "focal_length": null,
-  "fps": 60.016037,
+  "fps": 60.021103,
   "frame_readout_time": null,
-  "global_shutter": false,
   "gyro_lpf": null,
   "identifier": "",
   "input_horizontal_stretch": 1.0,
   "input_vertical_stretch": 1.0,
-  "interpolations": null,
-  "lens_model": "",
-  "name": "Walksnail_Avatar HD Mini 1s Lite___1080p_16by9_1920x1080-60.02fps",
+  "is_superview": false,
+  "lens_model": "2.1mm",
+  "name": "Walksnail_Avatar mini 1s kit nano_2.1mm__1080p_16by9_1920x1080-60.02fps",
   "note": "",
-  "num_images": 15,
+  "num_images": 13,
   "official": false,
   "orig_dimension": {
    "h": 1080,
@@ -81,5 +75,24 @@
   "of_method": 2,
   "offset_method": 3,
   "auto_sync_points": true
+ },
+ "gyro_source": {
+  "rotation": [
+   20.0,
+   0.0,
+   0.0
+  ],
+  "imu_orientation": "ZYx"
+ },
+ "stabilization": {
+  "fov": 1.0,
+  "method": "Default",
+  "smoothing_params": [
+   {
+    "name": "smoothness",
+    "value": 0.5
+   }
+  ],
+  "horizon_lock_amount": 0.0
  }
 }

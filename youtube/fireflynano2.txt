@@ -1,0 +1,25 @@
+Flywoo Firefly Nano Baby DC v2
+- HappyModel Superbee 1s F4 Lite AIO ELRS
+  - Gyro : ICM20689
+  - Target: CrazybeeF4SX1280
+  - ESC Firmware: Bluejay
+- HappyModel RS1002 20000KV
+- GyroLogger : Jhemcu
+- Walksnail 1s nano kit v2 38.43.13
+  - 350mW
+  - 1080p
+  - Bitrate : High
+  - Framerate : High
+  - Sharpness : 3
+  - Saturation : 3
+  - Scene : day
+  - WB : 5000
+  - 3D-NR : Low
+- Gyroflow 1.7.1
+  - Lens Profile : Walksnail Avatar mini 1s kit nano
+  - Rotation : Pitch 20
+  - IMU orientation : ZYx
+  - Stabilization : Default
+    - FOV : 1
+    - Smoothness : 50%
+    - Lock Horizon : Off

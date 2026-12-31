@@ -150,10 +150,34 @@ A card that macOS reports as "not readable" while the goggle plays it: exFAT fil
 partition type in the MBR. Check with `sudo fsck_exfat -n /dev/rdiskNs1`, then set the type to 07
 (`printf 'setpid 1\n07\nwrite\nquit\n' | sudo fdisk -e /dev/diskN`).
 
+## YouTube upload: `yt_upload.py`
+
+YouTube Data API v3 with an OAuth client of type Desktop. The client JSON and the tokens live outside
+the repo, in `~/.config/`; never copy them here. One token per channel: the
+client is shared, the channel is chosen on the consent screen.
+
+```sh
+# once per channel; opens the browser, pick the channel there
+uv run scripts/yt_upload.py auth --client-secret <client_secret.json> \
+    --token ~/.config/simeutfpv-youtube/token.json
+uv run scripts/yt_upload.py whoami --token ~/.config/simeutfpv-youtube/token.json
+
+# runbook: titles "<date> - <session> - Goggle DVR|Onboard DVR|Gyroflow - <n>", description from
+# youtube/<craft>.txt, added to the craft's playlist (table at the top of the script); "plan" lists what would be uploaded, "upload" does it
+scripts/upload-footage.sh 20261231 "Latihan Siang" FlyLens75 unlisted plan
+scripts/upload-footage.sh 20261231 "Latihan Siang" FlyLens75 unlisted upload
+```
+
+`upload` refuses a token of another channel than `--channel-handle` and a title that already exists on
+the channel, so a rerun after a failure continues with the remaining videos. Quota: 100 uploads per day.
+
 ## Test status
 
 - `bf.py` (all commands, including `font`) and `bf_fw.py` (all commands): run against a real FC, Sector 30,
   Betaflight 4.5.2 -> 2026.12.2 on 2026-12-28.
 - `ap.py`: simulated MAVLink vehicle only.
 - `fpv_video.py`: all commands run on FlyLens75 footage (1080p60 VTX + goggle recordings, OpenLager blackbox),
-  Gyroflow 1.7.1, on 2026-12-31. Lens profile in `gyroflow/flylens75.gyroflow` not yet confirmed against the camera.
+  Gyroflow 1.7.1, on 2026-12-31. Preset values (lens profile, pitch 10, smoothness 0.5)
+  taken from the description of earlier FlyLens75 uploads; FireflyNano2 the same with pitch 20.
+- `yt_upload.py`: `whoami` and the wrong-channel refusal run against the API on 2026-12-31; `auth` and an actual
+  upload not yet run.
