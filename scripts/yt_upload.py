@@ -21,6 +21,7 @@ from googleapiclient.http import MediaFileUpload
 # upload: videos.insert; force-ssl: read the channel and its uploads, add the video to a playlist.
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.force-ssl"]
 CHUNK_BYTES = 16 * 1024 * 1024
+EXIT_TITLE_EXISTS = 4  # not an error for a rerun: the caller decides
 
 
 class YtError(Exception):
@@ -111,7 +112,8 @@ def cmd_upload(args) -> None:
         raise YtError(f"playlist {args.playlist_id} is not a playlist of {args.channel_handle}")
     titles = existing_titles(yt, channel)
     if args.title in titles:
-        raise YtError(f"a video titled {args.title!r} already exists: https://youtu.be/{titles[args.title]}")
+        print(f"exists {args.title!r}: https://youtu.be/{titles[args.title]}", file=sys.stderr)
+        sys.exit(EXIT_TITLE_EXISTS)
     body = {
         "snippet": {"title": args.title, "description": description_file.read_text(encoding="utf-8"),
                     "categoryId": args.category_id},
@@ -149,7 +151,7 @@ def main() -> None:
     u.add_argument("--token", required=True)
     u.add_argument("--channel-handle", required=True, help="e.g. @simeutfpv; the upload is refused for any other channel")
     u.add_argument("--file", required=True)
-    u.add_argument("--title", required=True, help="refused when the channel already has a video with this title")
+    u.add_argument("--title", required=True, help="exit code 4, nothing uploaded, when the channel already has a video with this title")
     u.add_argument("--description-file", required=True, help="text file with the video description")
     u.add_argument("--playlist-id", required=True, help="playlist of the channel the video is added to")
     u.add_argument("--privacy", required=True, choices=("private", "unlisted", "public"))

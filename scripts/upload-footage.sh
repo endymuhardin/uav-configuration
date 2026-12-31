@@ -3,7 +3,8 @@
 #   scripts/upload-footage.sh <YYYYMMDD> "<Session>" <CraftName> <private|unlisted|public> <plan|upload>
 #   e.g. scripts/upload-footage.sh 20261231 "Latihan Siang" FlyLens75 unlisted plan
 # Titles: "<date> - <session> - Goggle DVR|Onboard DVR|Gyroflow - <n>", n in file order per craft.
-# "plan" prints what would be uploaded; "upload" does it. A title that already exists on the channel is refused.
+# "plan" prints what would be uploaded; "upload" does it. A title that already exists on the channel is skipped,
+# so two crafts flown in one session need different session names.
 # One-time login for the channel:
 #   uv run scripts/yt_upload.py auth --client-secret <OAuth client JSON> --token "$TOKEN"
 set -eu
@@ -47,9 +48,12 @@ send() {  # file, kind, number
     if [ "$MODE" = plan ]; then
         echo "plan   $title  <-  ${1#$FOOTAGE/}"
     else
+        local code=0
         uv run -q "$REPO/scripts/yt_upload.py" upload --token "$TOKEN" --channel-handle "$CHANNEL" \
             --file "$1" --title "$title" --description-file "$DESCRIPTION" \
-            --playlist-id "$PLAYLIST" --privacy "$PRIVACY" --category-id "$CATEGORY_ID" --made-for-kids no
+            --playlist-id "$PLAYLIST" --privacy "$PRIVACY" --category-id "$CATEGORY_ID" --made-for-kids no || code=$?
+        # 4: a video with this title is already on the channel (earlier run); anything else is a failure
+        [ $code -eq 0 ] || [ $code -eq 4 ] || exit $code
     fi
 }
 
