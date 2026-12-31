@@ -4,7 +4,7 @@ Flywoo FlyLens75
 - Gemfan 1635 40mm 3 blade
 - Happymodel Blackbox Logger
 - Betaflight 2026.06.0-alpha
-- Walksnail 1s nano kit v2 39.44.5
+- Walksnail 1s nano kit v2 39.44.27
   - 350mW
   - 1080p
   - Bitrate : High
@@ -34,4 +34,4 @@ Radiomaster Pocket ExpressLRS
 
 Walksnail Goggle-X
 - Stock Antenna
-- Firmware 39.44.5
+- Firmware 39.44.27

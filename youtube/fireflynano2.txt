@@ -5,7 +5,7 @@ Flywoo Firefly Nano Baby DC v2
   - ESC Firmware: Bluejay
 - HappyModel RS1002 20000KV
 - GyroLogger : Jhemcu
-- Walksnail 1s nano kit v2 38.43.13
+- Walksnail 1s nano kit v2 39.44.27
   - 350mW
   - 1080p
   - Bitrate : High
