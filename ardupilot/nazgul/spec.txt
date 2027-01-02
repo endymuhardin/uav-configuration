@@ -3,7 +3,7 @@ iFlight Nazgul v5
 - Emax Eco II 1700KV
 - Matek R24D - ExpressLRS 3.5.3
 - MicoAir M10G-5883 Ublox GPS Module
-- ArduCopter 4.6.0
+- ArduCopter 4.7.3
   - MavLink ELRS
 - Walksnail Micro v1 38.43.12
   - 1000mW
