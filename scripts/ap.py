@@ -140,6 +140,50 @@ def cmd_ports(args: argparse.Namespace) -> None:
         print(f"{p.device}\t{vidpid}\t{p.manufacturer or '-'}\t{p.product or '-'}")
 
 
+FW_TYPES = {
+    MAV.FIRMWARE_VERSION_TYPE_DEV: "dev",
+    MAV.FIRMWARE_VERSION_TYPE_ALPHA: "alpha",
+    MAV.FIRMWARE_VERSION_TYPE_BETA: "beta",
+    MAV.FIRMWARE_VERSION_TYPE_RC: "rc",
+    MAV.FIRMWARE_VERSION_TYPE_OFFICIAL: "official",
+}
+
+
+def cmd_info(args: argparse.Namespace) -> None:
+    m, _ = connect(args)
+    m.mav.command_long_send(
+        m.target_system, m.target_component, MAV.MAV_CMD_REQUEST_MESSAGE, 0,
+        MAV.MAVLINK_MSG_ID_AUTOPILOT_VERSION, 0, 0, 0, 0, 0, 0,
+    )
+    deadline = time.monotonic() + args.timeout
+    version = None
+    texts: list[str] = []
+    while time.monotonic() < deadline:
+        msg = m.recv_match(type=["AUTOPILOT_VERSION", "STATUSTEXT"], blocking=True, timeout=1)
+        if msg is None:
+            continue
+        if msg.get_type() == "STATUSTEXT":
+            if msg.text not in texts:
+                texts.append(msg.text)
+        else:
+            version = msg
+    if version is None:
+        raise ApError(f"FC sent no AUTOPILOT_VERSION within {args.timeout}s")
+    sw = version.flight_sw_version
+    fw_type = sw & 0xFF
+    if fw_type not in FW_TYPES:
+        raise ApError(f"unknown firmware version type {fw_type}")
+    print(f"firmware: {sw >> 24 & 0xFF}.{sw >> 16 & 0xFF}.{sw >> 8 & 0xFF} {FW_TYPES[fw_type]}")
+    print(f"firmware git hash: {bytes(version.flight_custom_version).rstrip(bytes(1)).decode('ascii')}")
+    print(f"os git hash: {bytes(version.os_custom_version).rstrip(bytes(1)).decode('ascii')}")
+    print(f"APJ board id: {version.board_version >> 16}")
+    print(f"usb vid:pid: {version.vendor_id:04x}:{version.product_id:04x}")
+    print(f"capabilities: 0x{version.capabilities:x}")
+    print(f"status texts seen in {args.timeout}s ({len(texts)}):")
+    for t in texts:
+        print(f"  {t}")
+
+
 def cmd_backup(args: argparse.Namespace) -> None:
     outdir = Path(args.out)
     if not outdir.is_dir():
@@ -200,6 +244,8 @@ def main() -> None:
         p.add_argument("--baud", required=True, type=int, help="serial baud rate (ignored by USB, still required)")
         p.add_argument("--timeout", required=True, type=float, help="seconds to wait for the FC")
         return p
+
+    with_link("info", "firmware version, board id and status texts (read-only)").set_defaults(fn=cmd_info)
 
     p = with_link("backup", "save all parameters as <time>-<name>.param")
     p.add_argument("--out", required=True, help="existing directory to write into")
