@@ -6,6 +6,7 @@
 """ArduPilot (Copter/Plane) parameters over MAVLink: backup, compare, apply."""
 
 import argparse
+import os
 import struct
 import sys
 import time
@@ -13,8 +14,12 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pymavlink import mavutil
-from serial.tools import list_ports
+# MAVLink 2 with the ArduPilot dialect (ESC_TELEMETRY_* is not in the MAVLink 1 set); read at import time
+os.environ["MAVLINK20"] = "1"
+os.environ["MAVLINK_DIALECT"] = "ardupilotmega"
+
+from pymavlink import mavutil  # noqa: E402
+from serial.tools import list_ports  # noqa: E402
 
 MAV = mavutil.mavlink
 INT_TYPES = {
@@ -184,6 +189,67 @@ def cmd_info(args: argparse.Namespace) -> None:
         print(f"  {t}")
 
 
+STATUS_MSGS = ["HEARTBEAT", "RC_CHANNELS", "SYS_STATUS", "GPS_RAW_INT", "ESC_TELEMETRY_1_TO_4", "VFR_HUD"]
+SENSOR_BITS = {
+    name[len("MAV_SYS_STATUS_"):]: value
+    for name, value in vars(MAV).items()
+    if name.startswith("MAV_SYS_STATUS_") and isinstance(value, int)
+}
+
+
+def cmd_status(args: argparse.Namespace) -> None:
+    """Read-only: ask for a few messages at 2 Hz (not stored on the FC) and print the last of each."""
+    m, _ = connect(args)
+    for name in STATUS_MSGS[1:]:
+        m.mav.command_long_send(
+            m.target_system, m.target_component, MAV.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+            getattr(MAV, f"MAVLINK_MSG_ID_{name}"), 500000, 0, 0, 0, 0, 0,
+        )
+    last: dict[str, object] = {}
+    texts: list[str] = []
+    deadline = time.monotonic() + args.seconds
+    while time.monotonic() < deadline:
+        msg = m.recv_match(type=STATUS_MSGS + ["STATUSTEXT"], blocking=True, timeout=1)
+        if msg is None:
+            continue
+        if msg.get_type() == "STATUSTEXT":
+            if msg.text not in texts:
+                texts.append(msg.text)
+        elif msg.get_srcSystem() == m.target_system and msg.get_srcComponent() == MAV.MAV_COMP_ID_AUTOPILOT1:
+            last[msg.get_type()] = msg
+    missing = [n for n in STATUS_MSGS if n not in last]
+    hb = last.get("HEARTBEAT")
+    if hb is not None:
+        armed = bool(hb.base_mode & MAV.MAV_MODE_FLAG_SAFETY_ARMED)
+        print(f"mode: {mavutil.mode_string_v10(hb)}, {'ARMED' if armed else 'disarmed'}")
+    rc = last.get("RC_CHANNELS")
+    if rc is not None:
+        chans = " ".join(f"{i}:{getattr(rc, f'chan{i}_raw')}" for i in range(1, 9))
+        print(f"rc: count {rc.chancount}, rssi {rc.rssi}, {chans}")
+    st = last.get("SYS_STATUS")
+    if st is not None:
+        print(f"battery: {st.voltage_battery / 1000:.2f} V, {st.current_battery / 100:.2f} A, remaining {st.battery_remaining} %")
+        bad = sorted(
+            n for n, bit in SENSOR_BITS.items()
+            if st.onboard_control_sensors_enabled & bit and not st.onboard_control_sensors_health & bit
+        )
+        print(f"sensors enabled but unhealthy: {', '.join(bad) if bad else 'none'}")
+    gps = last.get("GPS_RAW_INT")
+    if gps is not None:
+        print(f"gps: fix_type {gps.fix_type}, sats {gps.satellites_visible}, hdop {gps.eph / 100:.2f}")
+    hud = last.get("VFR_HUD")
+    if hud is not None:
+        print(f"heading: {hud.heading} deg, throttle {hud.throttle} %")
+    esc = last.get("ESC_TELEMETRY_1_TO_4")
+    if esc is not None:
+        print(f"esc rpm: {list(esc.rpm)}, voltage (cV): {list(esc.voltage)}, temperature: {list(esc.temperature)}")
+    print(f"status texts ({len(texts)}):")
+    for t in texts:
+        print(f"  {t}")
+    if missing:
+        print(f"not received in {args.seconds}s: {', '.join(missing)}")
+
+
 def cmd_reboot(args: argparse.Namespace) -> None:
     m, armed = connect(args)
     if armed:
@@ -266,6 +332,10 @@ def main() -> None:
         return p
 
     with_link("info", "firmware version, board id and status texts (read-only)").set_defaults(fn=cmd_info)
+
+    p = with_link("status", "mode, RC input, battery, sensor health, GPS, ESC RPM, status texts (read-only)")
+    p.add_argument("--seconds", required=True, type=float, help="how long to listen")
+    p.set_defaults(fn=cmd_status)
 
     with_link("reboot", "reboot the FC (refused when armed)").set_defaults(fn=cmd_reboot)
 

@@ -77,6 +77,9 @@ uv run scripts/ap.py ports
 # firmware version, git hash, APJ board id, status texts (read-only)
 uv run scripts/ap.py info --port /dev/cu.usbmodemXXXX --baud 115200 --timeout 15
 
+# mode, RC input, battery, unhealthy sensors, GPS, ESC RPM, status texts over N seconds (read-only)
+uv run scripts/ap.py status --port /dev/cu.usbmodemXXXX --baud 115200 --timeout 15 --seconds 32
+
 # all parameters -> <YYYYMMDD_HHMMSS>-<name>.param, Mission Planner format (NAME,VALUE)
 uv run scripts/ap.py backup --port /dev/cu.usbmodemXXXX --baud 115200 --timeout 10 \
     --out ardupilot/talon-250g/archives --name talon250g
@@ -184,7 +187,7 @@ channel is skipped, so a rerun after a failure continues with the remaining vide
 
 - `bf.py` (all commands, including `font`) and `bf_fw.py` (all commands): run against a real FC, Sector 30,
   Betaflight 4.5.2 -> 2026.12.2 on 2026-12-28.
-- `ap.py`: `ports`, `info`, `backup`, `compare`, `apply`, `reboot` run against a real FC (Nazgul, speedybeef4v4, ArduCopter 4.6.2 -> 4.7.3) on 2027-01-02.
+- `ap.py`: `ports`, `info`, `status`, `backup`, `compare`, `apply`, `reboot` run against a real FC (Nazgul, speedybeef4v4, ArduCopter 4.6.2 -> 4.7.3) on 2027-01-02.
 - `fpv_video.py`: all commands run on FlyLens75 footage (1080p60 VTX + goggle recordings, OpenLager blackbox),
   Gyroflow 1.7.1, on 2026-12-31. Preset values (lens profile, pitch 10, smoothness 0.5)
   taken from the description of earlier FlyLens75 uploads; FireflyNano2 the same with pitch 20.
