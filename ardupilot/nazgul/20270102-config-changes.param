@@ -25,3 +25,4 @@ RC3_MAX,2012
 RC4_MIN,989
 RC4_MAX,2012
 RC4_TRIM,1500
+# battery values: battery-4s.param (first hover checks) or battery-6s.param (PID tuning flights), applied separately

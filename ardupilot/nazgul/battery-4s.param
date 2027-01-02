@@ -1,0 +1,7 @@
+# 4S LiPo. MOT_BAT_VOLT: 4.2 / 3.3 V per cell (https://ardupilot.org/copter/docs/setting-up-for-tuning.html)
+# thresholds: 3.58 / 3.50 / 3.68 V per cell, as in battery-6s.param
+MOT_BAT_VOLT_MAX,16.8
+MOT_BAT_VOLT_MIN,13.2
+BATT_LOW_VOLT,14.3
+BATT_CRT_VOLT,14
+BATT_ARM_VOLT,14.7

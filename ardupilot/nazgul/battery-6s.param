@@ -1,0 +1,6 @@
+# 6S LiPo, values on the FC until 2027-01-02 (the PID tune was made on 6S)
+MOT_BAT_VOLT_MAX,25.2
+MOT_BAT_VOLT_MIN,19.8
+BATT_LOW_VOLT,21.5
+BATT_CRT_VOLT,21
+BATT_ARM_VOLT,22.1
