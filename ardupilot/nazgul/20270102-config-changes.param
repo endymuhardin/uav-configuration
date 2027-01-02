@@ -1,0 +1,15 @@
+# ELRS MAVLink port (SERIAL2 = MAV2): rates per https://www.expresslrs.org/software/mavlink/
+MAV2_EXT_STAT,1
+MAV2_EXTRA1,1
+MAV2_EXTRA2,1
+MAV2_EXTRA3,1
+MAV2_POSITION,1
+MAV2_RAW_SENS,1
+MAV2_RC_CHAN,1
+MAV2_ADSB,0
+MAV2_PARAMS,0
+MAV2_RAW_CTRL,0
+# UART5: nothing known to be wired, RPM comes over bidirectional DShot
+SERIAL5_PROTOCOL,-1
+# battery low: Land (not a long-range quad)
+BATT_FS_LOW_ACT,1

@@ -46,7 +46,7 @@ Dokumentasi FC ESC
 
     * UART1 : 115200 - DisplayPort
     * UART2 : 460800 - MavLink2
-    * UART5 : 115200 - ESC Telemetry
+    * UART5 : tidak dipakai (SERIAL5_PROTOCOL = -1), RPM lewat bidirectional DShot
     * UART6 : 115200 - GPS
 
     ![Serial Port](img/04-serial-ports.png)
@@ -95,6 +95,8 @@ Dokumentasi FC ESC
 12. MavLink via ELRS Backpack
    
     * RSSI_TYPE = 5
+    * MAV2_EXT_STAT, MAV2_EXTRA1, MAV2_EXTRA2, MAV2_EXTRA3, MAV2_POSITION, MAV2_RAW_SENS, MAV2_RC_CHAN = 1
+    * MAV2_ADSB, MAV2_PARAMS, MAV2_RAW_CTRL = 0
     * [Referensi Website Resmi](https://www.expresslrs.org/software/mavlink/)
 
     ![Mavlink ELRS](img/08-elrs-mavlink-rssi-type.png)
@@ -128,14 +130,14 @@ MSP_OPTIONS set bit 0 = 0 (do NOT EnableTelemetryMode)
 
     * ACRO_TRAINER - 0
 
-16. Initial Tuning Parameter (untuk 5 inch 6s)
+16. Initial Tuning Parameter (untuk 5 inch 6s), nama parameter ArduCopter 4.7
 
 ```
-ANGLE_MAX,6000
-ARMING_CHECK,1
-ATC_ACCEL_P_MAX,162000
-ATC_ACCEL_R_MAX,162000
-ATC_ACCEL_Y_MAX,56000
+ARMING_SKIPCHK,0
+ATC_ACC_P_MAX,1620
+ATC_ACC_R_MAX,1620
+ATC_ACC_Y_MAX,560
+ATC_ANGLE_MAX,60
 ATC_ANG_PIT_P,12
 ATC_ANG_RLL_P,12
 ATC_ANG_YAW_P,6
@@ -162,9 +164,9 @@ INS_HNTCH_OPTS,6
 INS_LOG_BAT_OPT,4
 LOG_BITMASK,180222
 MOT_BAT_VOLT_MIN,19.80
-PSC_ACCZ_I,0.26
-PSC_ACCZ_P,0.13
-PSC_VELZ_P,3
+PSC_D_ACC_I,0.026
+PSC_D_ACC_P,0.013
+PSC_D_VEL_P,3
 SERVO_BLH_AUTO,1
 SERVO_DSHOT_ESC,2
 ```

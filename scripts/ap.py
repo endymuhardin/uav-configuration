@@ -184,6 +184,26 @@ def cmd_info(args: argparse.Namespace) -> None:
         print(f"  {t}")
 
 
+def cmd_reboot(args: argparse.Namespace) -> None:
+    m, armed = connect(args)
+    if armed:
+        raise ApError("vehicle is armed; refusing to reboot")
+    m.mav.command_long_send(
+        m.target_system, m.target_component, MAV.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, 0,
+        1, 0, 0, 0, 0, 0, 0,
+    )
+    deadline = time.monotonic() + args.timeout
+    while True:
+        msg = m.recv_match(type="COMMAND_ACK", blocking=True, timeout=1)
+        if msg is not None and msg.command == MAV.MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN:
+            break
+        if time.monotonic() > deadline:
+            raise ApError(f"no COMMAND_ACK for the reboot within {args.timeout}s")
+    if msg.result != MAV.MAV_RESULT_ACCEPTED:
+        raise ApError(f"FC refused the reboot, MAV_RESULT {msg.result}")
+    print("reboot accepted")
+
+
 def cmd_backup(args: argparse.Namespace) -> None:
     outdir = Path(args.out)
     if not outdir.is_dir():
@@ -246,6 +266,8 @@ def main() -> None:
         return p
 
     with_link("info", "firmware version, board id and status texts (read-only)").set_defaults(fn=cmd_info)
+
+    with_link("reboot", "reboot the FC (refused when armed)").set_defaults(fn=cmd_reboot)
 
     p = with_link("backup", "save all parameters as <time>-<name>.param")
     p.add_argument("--out", required=True, help="existing directory to write into")
