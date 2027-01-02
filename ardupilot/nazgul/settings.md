@@ -188,7 +188,7 @@ AUTOTUNE_AXES,3
 
 1. Remote : Radiomaster Pocket ELRS
 
-    * Internal TX Firmware : 3.5.4
+    * Internal TX Firmware : 4.1.0
     * Backpack Firmware : 1.5.2
 
 2. Switch Mapping : 

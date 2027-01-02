@@ -13,3 +13,15 @@ MAV2_RAW_CTRL,0
 SERIAL5_PROTOCOL,-1
 # battery low: Land (not a long-range quad)
 BATT_FS_LOW_ACT,1
+# stick range measured on the bench 2027-01-02 (Radiomaster Pocket, ELRS 4.1.0 MAVLink): 989..2012, centres 1503 / 1500 / 1500
+RC1_MIN,989
+RC1_MAX,2012
+RC1_TRIM,1503
+RC2_MIN,989
+RC2_MAX,2012
+RC2_TRIM,1500
+RC3_MIN,989
+RC3_MAX,2012
+RC4_MIN,989
+RC4_MAX,2012
+RC4_TRIM,1500

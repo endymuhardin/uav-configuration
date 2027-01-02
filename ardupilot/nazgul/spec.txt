@@ -1,7 +1,7 @@
 iFlight Nazgul v5
 - SpeedyBee F405 V4 BLS 55A
 - Emax Eco II 1700KV
-- Matek R24D - ExpressLRS 3.5.3
+- Matek R24D - ExpressLRS 4.1.0
 - MicoAir M10G-5883 Ublox GPS Module
 - ArduCopter 4.7.3
   - MavLink ELRS
