@@ -1,0 +1,21 @@
+{
+  "key": "1b9dcfa46948aa157d0b6d6beec92f86",
+  "target": "HGLRCF722E",
+  "release": "2026.12.2",
+  "options": [
+    "USE_SERIALRX_CRSF",
+    "USE_GPS",
+    "USE_OSD_HD",
+    "USE_VTX",
+    "USE_DSHOT"
+  ],
+  "client": {
+    "version": "cli"
+  },
+  "status": {
+    "status": "success",
+    "hash": "sha256_01fe4cd95134d8629daff224fd5178a71445012b7f2084c3347ad7ed849d2374",
+    "commitHash": "f2dcc029b",
+    "commitDate": "2026-12-10T19:56:35.000Z"
+  }
+}
